@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { MessageProcessor } from '@a2ui/web_core';
-import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
+import { MessageProcessor, type ProcessableMessage } from '@a2ui/web_core';
 import { MarkdownContext, type ReactCatalogComponent } from '@a2ui/react';
 import { renderMarkdown } from '@a2ui/markdown-it';
+import { opsCatalog } from './catalog';
 import { streamChat } from './lib/stream-chat';
 import { SurfaceTurn, type InspectorTurn } from './components/SurfaceTurn';
 
 const QUICK_PROMPTS = [
   'Check production service health',
   'Inspect payment incident',
+  'Mitigate payments-worker incident',
 ];
 
 export default function App() {
@@ -38,6 +39,60 @@ export default function App() {
     };
   }, []);
 
+  async function dispatchAction(
+    turnId: string,
+    processor: MessageProcessor<ReactCatalogComponent>,
+    action: { name: string; context?: Record<string, unknown>; surfaceId?: string },
+  ) {
+    const surfaceId = action.surfaceId ?? 'main';
+    const dataModel = processor.getRendererDataModel('1.0');
+
+    try {
+      const response = await fetch('/api/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          surfaceId,
+          action: { name: action.name, context: action.context },
+          dataModel,
+        }),
+      });
+
+      const payload = (await response.json()) as {
+        messages?: ProcessableMessage[];
+        error?: string;
+      };
+
+      if (!response.ok || !payload.messages) {
+        throw new Error(payload.error ?? `Action failed with HTTP ${response.status}`);
+      }
+
+      // Apply ONLY updateDataModel patches — the existing component tree stays mounted in place.
+      const errors = processor.processMessagesWithErrors(payload.messages);
+      const errorMessage = errors
+        .map((entry) => entry.error.message)
+        .filter(Boolean)
+        .join('; ');
+
+      setTurns((prev) =>
+        prev.map((t) =>
+          t.id === turnId
+            ? {
+                ...t,
+                frames: [...t.frames, payload.messages!],
+                error: errorMessage || undefined,
+              }
+            : t,
+        ),
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Action dispatch failed.';
+      setTurns((prev) =>
+        prev.map((t) => (t.id === turnId ? { ...t, error: message } : t)),
+      );
+    }
+  }
+
   async function runPrompt(rawPrompt: string, clearInput = false) {
     const trimmed = rawPrompt.trim();
     if (!trimmed || isStreaming) return;
@@ -46,11 +101,16 @@ export default function App() {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    // Each turn owns an isolated MessageProcessor so repeated `createSurface("main")`
-    // messages from stateless chat turns never collide on surfaceId.
-    const processor = new MessageProcessor<ReactCatalogComponent>([basicCatalog]);
-    const capabilities = processor.getRendererCapabilities({ versions: ['1.0'] });
     const turnId = crypto.randomUUID();
+    const processor = new MessageProcessor<ReactCatalogComponent>([opsCatalog], (action) => {
+      void dispatchAction(turnId, processor, {
+        name: action.name,
+        context: action.context,
+        surfaceId: action.surfaceId,
+      });
+    });
+
+    const capabilities = processor.getRendererCapabilities({ versions: ['1.0'] });
 
     const newTurn: InspectorTurn = {
       id: turnId,
@@ -130,7 +190,7 @@ export default function App() {
         <div>
           <h1>Cloud Ops Inspector</h1>
           <p className="subtitle">
-            Declarative Generative UI with A2UI v1.0 Basic Catalog, Google ADK, and React
+            Custom A2UI v1.0 Catalog (StatusCard, MetricTable, ActionForm) with Bidirectional State
           </p>
         </div>
         <span className="mode-pill">agent: {agentMode}</span>
@@ -142,7 +202,7 @@ export default function App() {
             type="text"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Ask about production service health or an active incident..."
+            placeholder="Inspect service health, payment incident, or mitigate payments-worker..."
             disabled={isStreaming}
             aria-label="Operational prompt"
           />
@@ -171,8 +231,8 @@ export default function App() {
           {turns.length === 0 ? (
             <div className="empty-state">
               <p>
-                Pick one of the prompts above to watch the agent compose distinct A2UI v1.0
-                surfaces progressively, with zero LLM-generated HTML or JSX.
+                Pick one of the prompts above to see our custom StatusCard, MetricTable, and
+                ActionForm components bound to live JSON Pointer state.
               </p>
             </div>
           ) : (

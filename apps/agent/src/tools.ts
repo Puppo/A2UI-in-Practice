@@ -5,7 +5,7 @@ import { queryIncident, queryServiceHealth } from './data/ops-data.js';
 export const getServiceHealthTool = new FunctionTool({
   name: 'get_service_health',
   description:
-    'Returns real-time health metrics (status, p95 latency, error rate, uptime, RPS, last deploy) for production services.',
+    'Returns real-time health metrics (status, p95 latency, error rate, uptime, RPS, replicas, last deploy) for production services.',
   parameters: z.object({
     serviceName: z
       .string()
@@ -37,5 +37,28 @@ export const getIncidentDetailsTool = new FunctionTool({
   }),
   execute: ({ query }) => {
     return queryIncident(query);
+  },
+});
+
+export const getMitigationPlanTool = new FunctionTool({
+  name: 'get_mitigation_plan',
+  description:
+    'Returns the current state and scaling bounds for a degraded service so the operator can submit a mitigation action.',
+  parameters: z.object({
+    serviceName: z
+      .string()
+      .optional()
+      .describe('Target service to mitigate (defaults to "payments-worker").'),
+  }),
+  execute: ({ serviceName }) => {
+    const services = queryServiceHealth(serviceName ?? 'payments-worker');
+    const target = services[0]!;
+    return {
+      service: target,
+      suggestedReplicas: Math.max(6, target.replicas + 4),
+      minReplicas: 1,
+      maxReplicas: 20,
+      defaultReason: 'Scale payments-worker pool to absorb webhook backlog during INC-4821',
+    };
   },
 });

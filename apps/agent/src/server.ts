@@ -1,9 +1,11 @@
 import './load-env.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createRunConfig, InMemoryRunner, StreamingMode, type Event } from '@google/adk';
-import type { StreamPart } from '@a2ui/agent';
-import { BASIC_CATALOG_ID, createA2uiProcessor } from './a2ui-catalog.js';
+import type { AgentToRendererMessage, StreamPart } from '@a2ui/agent';
+import { MitigationSubmissionSchema } from '@a2ui-ops/catalog';
+import { createA2uiProcessor, OPS_CATALOG_ID } from './a2ui-catalog.js';
 import { createOpsAgent, getAgentMode } from './agent.js';
+import { applyMitigationAction } from './data/ops-data.js';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const MAX_BODY_BYTES = 64 * 1024;
@@ -15,13 +17,24 @@ interface ChatRequestBody {
   metadata?: unknown;
 }
 
+interface ActionRequestBody {
+  surfaceId?: unknown;
+  action?: {
+    name?: unknown;
+    context?: Record<string, unknown>;
+  };
+  dataModel?: {
+    surfaces?: Record<string, Record<string, unknown>>;
+  };
+}
+
 function setCorsHeaders(res: ServerResponse): void {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<ChatRequestBody> {
+async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
   const chunks: Buffer[] = [];
   let totalBytes = 0;
 
@@ -35,13 +48,13 @@ async function readJsonBody(req: IncomingMessage): Promise<ChatRequestBody> {
   }
 
   const raw = Buffer.concat(chunks).toString('utf8').trim();
-  if (!raw) return {};
+  if (!raw) return {} as T;
 
   const parsed: unknown = JSON.parse(raw);
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new SyntaxError('Request body must be a JSON object.');
   }
-  return parsed as ChatRequestBody;
+  return parsed as T;
 }
 
 function writeSseEvent(res: ServerResponse, payload: unknown): void {
@@ -60,12 +73,31 @@ function extractTextFromEvent(event: Event): string {
   return text;
 }
 
+/**
+ * Enables sendDataModel on newly created surfaces so the renderer includes
+ * two-way bound Data Model state when dispatching user actions.
+ */
+function enableSendDataModel(messages: AgentToRendererMessage[]): AgentToRendererMessage[] {
+  return messages.map((message) => {
+    if ('createSurface' in message && message.createSurface) {
+      return {
+        ...message,
+        createSurface: {
+          ...message.createSurface,
+          sendDataModel: true,
+        },
+      };
+    }
+    return message;
+  });
+}
+
 function emitStreamParts(res: ServerResponse, parts: StreamPart[]): void {
   for (const part of parts) {
     if (part.type === 'text') {
       writeSseEvent(res, { type: 'text', text: part.text });
     } else if (part.type === 'a2ui') {
-      writeSseEvent(res, { type: 'a2ui', messages: part.a2ui });
+      writeSseEvent(res, { type: 'a2ui', messages: enableSendDataModel(part.a2ui) });
     } else if (part.type === 'error') {
       writeSseEvent(res, { type: 'error', message: part.error.message });
     }
@@ -75,7 +107,7 @@ function emitStreamParts(res: ServerResponse, parts: StreamPart[]): void {
 async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<void> {
   let body: ChatRequestBody;
   try {
-    body = await readJsonBody(req);
+    body = await readJsonBody<ChatRequestBody>(req);
   } catch (error) {
     const status = error instanceof PayloadTooLargeError ? 413 : 400;
     res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -149,7 +181,6 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
 
       const chunk = extractTextFromEvent(event);
       if (!chunk) {
-        // Reset between tool-call turns so the next model turn streams cleanly.
         if (!event.partial) {
           sawPartialText = false;
         }
@@ -160,10 +191,8 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
         sawPartialText = true;
         emitStreamParts(res, a2uiStream.feed(chunk));
       } else if (!sawPartialText) {
-        // Fallback when a model turn returns a single non-partial event.
         emitStreamParts(res, a2uiStream.feed(chunk));
       } else {
-        // ADK emits a final aggregated event after partial chunks; skip feeding it twice.
         sawPartialText = false;
       }
     }
@@ -183,6 +212,92 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
   }
 }
 
+/**
+ * Handles bidirectional A2UI actions (sendDataModel -> updateDataModel).
+ * Patches ONLY the surface Data Model without regenerating any components.
+ */
+async function handleAction(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  let body: ActionRequestBody;
+  try {
+    body = await readJsonBody<ActionRequestBody>(req);
+  } catch (error) {
+    const status = error instanceof PayloadTooLargeError ? 413 : 400;
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        error: error instanceof PayloadTooLargeError ? error.message : 'Invalid JSON request body.',
+      }),
+    );
+    return;
+  }
+
+  const surfaceId = typeof body.surfaceId === 'string' && body.surfaceId ? body.surfaceId : 'main';
+  const actionName = typeof body.action?.name === 'string' ? body.action.name : '';
+
+  if (actionName !== 'mitigate_service') {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: `Unsupported action: ${actionName || 'unknown'}` }));
+    return;
+  }
+
+  // Prefer the synced renderer Data Model (sendDataModel), falling back to action.context.
+  const surfaceState = body.dataModel?.surfaces?.[surfaceId];
+  const syncedMitigation =
+    typeof surfaceState?.mitigation === 'object' && surfaceState.mitigation !== null
+      ? (surfaceState.mitigation as Record<string, unknown>)
+      : {};
+  const context = body.action?.context ?? {};
+
+  const parsed = MitigationSubmissionSchema.safeParse({
+    service: syncedMitigation.service ?? context.service,
+    replicas: Number(syncedMitigation.replicas ?? context.replicas),
+    reason: syncedMitigation.reason ?? context.reason,
+  });
+
+  if (!parsed.success) {
+    res.writeHead(422, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        error: parsed.error.issues.map((issue) => issue.message).join(' '),
+      }),
+    );
+    return;
+  }
+
+  const result = applyMitigationAction(parsed.data);
+
+  // Return ONLY updateDataModel patches so React updates bound props in place.
+  const messages: AgentToRendererMessage[] = [
+    {
+      version: '1.0',
+      updateDataModel: {
+        surfaceId,
+        path: '/targetService',
+        value: result.service,
+      },
+    },
+    {
+      version: '1.0',
+      updateDataModel: {
+        surfaceId,
+        path: '/mitigation/statusText',
+        value: `Applied at ${result.appliedAt.slice(11, 19)} UTC (incident ${result.incidentStatus})`,
+      },
+    },
+    {
+      version: '1.0',
+      updateDataModel: {
+        surfaceId,
+        path: '/mitigation/result',
+        value: result.message,
+      },
+    },
+  ];
+
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ messages }));
+}
+
 const server = createServer((req, res) => {
   setCorsHeaders(res);
 
@@ -200,7 +315,7 @@ const server = createServer((req, res) => {
       JSON.stringify({
         status: 'ok',
         mode: getAgentMode(),
-        catalogId: BASIC_CATALOG_ID,
+        catalogId: OPS_CATALOG_ID,
       }),
     );
     return;
@@ -209,6 +324,19 @@ const server = createServer((req, res) => {
   if (req.method === 'POST' && url.pathname === '/api/chat') {
     handleChat(req, res).catch((error) => {
       console.error('[agent] Unhandled error in /api/chat:', error);
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Internal server error.' }));
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/action') {
+    handleAction(req, res).catch((error) => {
+      console.error('[agent] Unhandled error in /api/action:', error);
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Internal server error.' }));
