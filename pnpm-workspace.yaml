@@ -1,0 +1,12 @@
+packages:
+  - "apps/*"
+
+allowBuilds:
+  "@google/genai": false
+  cpu-features: false
+  esbuild: true
+  protobufjs: true
+  ssh2: false
+
+minimumReleaseAgeExclude:
+  - "@google/adk@2.7.0"

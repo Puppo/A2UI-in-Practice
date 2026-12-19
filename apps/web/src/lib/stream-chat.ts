@@ -1,0 +1,71 @@
+import type { ProcessableMessage } from '@a2ui/web_core';
+
+export type ChatStreamEvent =
+  | { type: 'text'; text: string }
+  | { type: 'a2ui'; messages: ProcessableMessage[] }
+  | { type: 'error'; message: string }
+  | { type: 'done'; mode: string };
+
+export interface StreamChatOptions {
+  prompt: string;
+  rendererCapabilities: unknown;
+  signal?: AbortSignal;
+}
+
+/**
+ * Streams newline-delimited SSE frames from POST /api/chat and yields
+ * parsed text and A2UI protocol envelopes as they arrive.
+ */
+export async function* streamChat({
+  prompt,
+  rendererCapabilities,
+  signal,
+}: StreamChatOptions): AsyncGenerator<ChatStreamEvent, void> {
+  const response = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      prompt,
+      metadata: {
+        a2uiRendererCapabilities: rendererCapabilities,
+      },
+    }),
+    signal,
+  });
+
+  if (!response.ok || !response.body) {
+    const fallback = await response.text().catch(() => '');
+    throw new Error(fallback || `Agent request failed with HTTP ${response.status}`);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary !== -1) {
+        const frame = buffer.slice(0, boundary).trim();
+        buffer = buffer.slice(boundary + 2);
+
+        for (const line of frame.split('\n')) {
+          if (!line.startsWith('data:')) continue;
+          const json = line.slice(5).trim();
+          if (json) {
+            yield JSON.parse(json) as ChatStreamEvent;
+          }
+        }
+
+        boundary = buffer.indexOf('\n\n');
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
