@@ -1,26 +1,12 @@
-# A2UI in Practice — Cloud Ops Inspector (`ep-2`)
+# A2UI in Practice — Cloud Ops Inspector (`ep-3`)
 
 Companion repository for the 4-part technical series **"A2UI in Practice: Declarative Generative UI with React, ADK, and Cloud Run"**.
 
-This branch (`ep-2`) implements **Milestone 2 — Custom Catalog & Bidirectional State**:
-- `packages/catalog` (`@a2ui-ops/catalog`): shared A2UI v1.0 Custom Catalog schemas (`StatusCard`, `MetricTable`, `ActionForm`) and `MitigationSubmissionSchema`.
-- `apps/agent`: negotiates the custom catalog JSON document, emits JSON Pointer data bindings (`updateDataModel`), enables `sendDataModel`, and exposes `POST /api/action` which patches ONLY the Data Model without regenerating components.
-- `apps/web`: registers custom React implementations with `createComponentImplementation`, runs client-side validation in `ActionForm`, and syncs live `getRendererDataModel('1.0')` state back to the agent.
-
-## Quick Start
-
-Requires **Node.js 26+** (see `.nvmrc`) and **pnpm 12+**.
-
-```bash
-pnpm install
-pnpm build
-pnpm dev
-```
-
-Open `http://localhost:5173` and try all three quick prompts:
-- **"Check production service health"** -> 2x2 grid of custom `StatusCard`s bound via JSON Pointers.
-- **"Inspect payment incident"** -> filterable, sortable `MetricTable` inside `Tabs`.
-- **"Mitigate payments-worker incident"** -> live `StatusCard` + validated `ActionForm` with `sendDataModel` -> `updateDataModel` in-place patching.
+This branch (`ep-3`) implements **Milestone 3 — Production Deployment on Cloud Run (BFF, IAM, and Trust Boundaries)**:
+- `apps/web/bff/server.ts`: production BFF serving the static React build and proxying unbuffered SSE streams + actions to the private `agent-service` with Google Cloud IAM OIDC ID tokens (`roles/run.invoker`).
+- Role-based dynamic catalog filtering using `@a2ui/agent`'s `ComponentPruningTransformer`: `viewer` never receives `ActionForm`, while `operator` does.
+- Multi-stage Dockerfiles ([infra/Dockerfile.agent](infra/Dockerfile.agent), [infra/Dockerfile.web-bff](infra/Dockerfile.web-bff)) + [infra/deploy.sh](infra/deploy.sh) deploying `agent-service` with `--no-allow-unauthenticated`.
+- Prompt & UI injection test suite ([apps/agent/src/security/verify-injection.ts](apps/agent/src/security/verify-injection.ts) + [SECURITY_INJECTION_TEST.md](SECURITY_INJECTION_TEST.md)).
 
 Run `cp .env.example .env` and uncomment one provider to use live Gemini or Vertex AI (loaded automatically via Node 26 `loadEnvFile`). Live mode defaults to `gemini-helium` (Google's fastest Gemini 4-generation model). Override it with `GEMINI_MODEL` (for example, `GEMINI_MODEL=gemini-4-hydrogen` if you need Vertex AI's `eu` multi-region).
 
@@ -29,4 +15,5 @@ Run `cp .env.example .env` and uncomment one provider to use live Gemini or Vert
 ```bash
 pnpm build
 pnpm typecheck
+pnpm --filter @a2ui-ops/agent exec tsx src/security/verify-injection.ts
 ```

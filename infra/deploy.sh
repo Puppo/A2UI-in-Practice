@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PROJECT_ID="${GOOGLE_CLOUD_PROJECT:?Set GOOGLE_CLOUD_PROJECT}"
+REGION="${GOOGLE_CLOUD_LOCATION:-europe-west1}"
+REPO="${ARTIFACT_REPO:-a2ui-ops}"
+TAG="${IMAGE_TAG:-ep-3}"
+
+AGENT_SA="ops-agent-sa@${PROJECT_ID}.iam.gserviceaccount.com"
+BFF_SA="ops-bff-sa@${PROJECT_ID}.iam.gserviceaccount.com"
+AGENT_IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/agent:${TAG}"
+BFF_IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/web-bff:${TAG}"
+
+echo "==> Building and pushing container images..."
+docker build -f infra/Dockerfile.agent -t "${AGENT_IMAGE}" .
+docker build -f infra/Dockerfile.web-bff -t "${BFF_IMAGE}" .
+docker push "${AGENT_IMAGE}"
+docker push "${BFF_IMAGE}"
+
+echo "==> Deploying private agent-service (IAM-protected, no unauthenticated traffic)..."
+gcloud run deploy agent-service \
+  --project="${PROJECT_ID}" \
+  --region="${REGION}" \
+  --image="${AGENT_IMAGE}" \
+  --service-account="${AGENT_SA}" \
+  --no-allow-unauthenticated \
+  --ingress=internal-and-cloud-load-balancing \
+  --timeout=300 \
+  --set-env-vars="REQUIRE_AUTH=true,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${REGION}"
+
+AGENT_URL="$(gcloud run services describe agent-service \
+  --project="${PROJECT_ID}" \
+  --region="${REGION}" \
+  --format='value(status.url)')"
+
+echo "==> Granting roles/run.invoker on agent-service ONLY to ${BFF_SA}..."
+gcloud run services add-iam-policy-binding agent-service \
+  --project="${PROJECT_ID}" \
+  --region="${REGION}" \
+  --member="serviceAccount:${BFF_SA}" \
+  --role="roles/run.invoker"
+
+echo "==> Deploying public web-bff pointing to ${AGENT_URL}..."
+gcloud run deploy web-bff \
+  --project="${PROJECT_ID}" \
+  --region="${REGION}" \
+  --image="${BFF_IMAGE}" \
+  --service-account="${BFF_SA}" \
+  --allow-unauthenticated \
+  --timeout=300 \
+  --set-env-vars="AGENT_URL=${AGENT_URL},AGENT_AUTH_MODE=iam"
+
+echo "==> Deployment complete."

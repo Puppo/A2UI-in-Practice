@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.json --noEmit && vite build",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev:bff": "tsx watch bff/server.ts",
+    "build": "tsc -p tsconfig.json --noEmit && vite build && tsc -p tsconfig.bff.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.bff.json --noEmit",
+    "start": "node dist-bff/server.js",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -14,14 +16,17 @@
     "@a2ui/markdown-it": "0.2.6",
     "@a2ui/react": "0.17.1",
     "@a2ui/web_core": "0.18.0",
+    "google-auth-library": "^10.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "tsx": "^4.23.16",
     "vite": "^8.4.5"
   }
 }

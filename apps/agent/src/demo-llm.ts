@@ -1,4 +1,5 @@
 import { BaseLlm, type BaseLlmConnection, type LlmRequest, type LlmResponse } from '@google/adk';
+import type { UserRole } from '@a2ui-ops/catalog';
 import type { IncidentReport, ServiceHealth } from './data/ops-data.js';
 
 interface HealthToolPayload {
@@ -141,8 +142,34 @@ function buildIncidentExpress(incident: IncidentReport): string {
  * Emits a live StatusCard paired with ActionForm bound two-way to $/mitigation/*.
  * Submitting ActionForm sends the synced Data Model and receives ONLY updateDataModel patches.
  */
-function buildMitigationExpress(plan: MitigationToolPayload): string {
+function buildMitigationExpress(plan: MitigationToolPayload, role: UserRole): string {
   const svc = plan.service;
+
+  if (role !== 'operator') {
+    const lines: string[] = [
+      `Read-only view for ${svc.name}: scaling controls require the operator role.`,
+      '',
+      '<a2ui>',
+      'root = Column([target_card, sep, role_notice])',
+      'target_card = StatusCard(serviceName=$/targetService/name, region=$/targetService/region, status=$/targetService/status, p95LatencyMs=$/targetService/p95LatencyMs, errorRatePct=$/targetService/errorRatePct, uptimePct=$/targetService/uptimePct, rps=$/targetService/rps, replicas=$/targetService/replicas, lastDeploy=$/targetService/lastDeploy)',
+      'sep = Divider("horizontal")',
+      'role_notice = Text("**Read-only access (`viewer`):** `ActionForm` was pruned from your catalog by the server. Switch to the `operator` role to apply scaling mitigations.")',
+      `$/targetService = ${toExpressObject({
+        name: svc.name,
+        region: svc.region,
+        status: svc.status,
+        p95LatencyMs: svc.p95LatencyMs,
+        errorRatePct: svc.errorRatePct,
+        uptimePct: svc.uptimePct,
+        rps: svc.rps,
+        replicas: svc.replicas,
+        lastDeploy: svc.lastDeploy,
+      })}`,
+      '</a2ui>',
+    ];
+    return lines.join('\n');
+  }
+
   const lines: string[] = [
     `Ready to mitigate ${svc.name}. Adjust replicas and provide a reason below; validation runs locally before syncing state to the agent.`,
     '',
@@ -183,9 +210,14 @@ function delay(ms: number): Promise<void> {
 export class DemoOpsLlm extends BaseLlm {
   static readonly supportedModels = [/^demo-ops-llm$/];
   private readonly chunkDelayMs: number;
+  private readonly role: UserRole;
 
-  constructor(chunkDelayMs = Number(process.env.DEMO_STREAM_DELAY_MS ?? 45)) {
+  constructor(
+    role: UserRole = 'viewer',
+    chunkDelayMs = Number(process.env.DEMO_STREAM_DELAY_MS ?? 45),
+  ) {
     super({ model: 'demo-ops-llm' });
+    this.role = role;
     this.chunkDelayMs = Number.isFinite(chunkDelayMs) ? chunkDelayMs : 45;
   }
 
@@ -255,7 +287,7 @@ export class DemoOpsLlm extends BaseLlm {
 
     const fullText =
       latestToolName === 'get_mitigation_plan'
-        ? buildMitigationExpress(latestToolResponse as MitigationToolPayload)
+        ? buildMitigationExpress(latestToolResponse as MitigationToolPayload, this.role)
         : latestToolName === 'get_incident_details'
           ? buildIncidentExpress(latestToolResponse as IncidentReport)
           : buildHealthExpress(latestToolResponse as HealthToolPayload);

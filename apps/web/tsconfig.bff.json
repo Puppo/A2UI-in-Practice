@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "outDir": "dist-bff",
+    "rootDir": "bff",
+    "lib": ["ES2024"],
+    "types": ["node"]
+  },
+  "include": ["bff"]
+}

@@ -11,6 +11,17 @@ import { z } from 'zod';
 
 export const OPS_CATALOG_ID = 'https://delpuppo.net/a2ui/cloud-ops/v1/catalog.json';
 
+export type UserRole = 'viewer' | 'operator';
+
+export const ROLE_ALLOWED_COMPONENTS: Record<UserRole, string[]> = {
+  viewer: ['Column', 'Row', 'Tabs', 'Text', 'Divider', 'StatusCard', 'MetricTable'],
+  operator: ['Column', 'Row', 'Tabs', 'Text', 'Divider', 'StatusCard', 'MetricTable', 'ActionForm'],
+};
+
+export function parseUserRole(raw: unknown): UserRole {
+  return raw === 'operator' ? 'operator' : 'viewer';
+}
+
 export const StatusCardApi = {
   name: 'StatusCard',
   schema: z.object({

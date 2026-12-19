@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MessageProcessor, type ProcessableMessage } from '@a2ui/web_core';
 import { MarkdownContext, type ReactCatalogComponent } from '@a2ui/react';
 import { renderMarkdown } from '@a2ui/markdown-it';
+import type { UserRole } from '@a2ui-ops/catalog';
 import { opsCatalog } from './catalog';
 import { streamChat } from './lib/stream-chat';
 import { SurfaceTurn, type InspectorTurn } from './components/SurfaceTurn';
@@ -17,6 +18,7 @@ export default function App() {
   const [turns, setTurns] = useState<InspectorTurn[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [agentMode, setAgentMode] = useState<string>('unknown');
+  const [role, setRole] = useState<UserRole>('operator');
   const abortRef = useRef<AbortController | null>(null);
   const turnsRef = useRef<InspectorTurn[]>([]);
   turnsRef.current = turns;
@@ -50,7 +52,10 @@ export default function App() {
     try {
       const response = await fetch('/api/action', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Ops-Role': role,
+        },
         body: JSON.stringify({
           surfaceId,
           action: { name: action.name, context: action.context },
@@ -131,6 +136,7 @@ export default function App() {
       for await (const event of streamChat({
         prompt: trimmed,
         rendererCapabilities: capabilities,
+        role,
         signal: controller.signal,
       })) {
         if (event.type === 'text') {
@@ -193,7 +199,21 @@ export default function App() {
             Custom A2UI v1.0 Catalog (StatusCard, MetricTable, ActionForm) with Bidirectional State
           </p>
         </div>
-        <span className="mode-pill">agent: {agentMode}</span>
+        <div className="header-controls">
+          <label className="role-switch">
+            <span>Role</span>
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value as UserRole)}
+              disabled={isStreaming}
+              aria-label="Active RBAC role"
+            >
+              <option value="operator">operator (read + mitigate)</option>
+              <option value="viewer">viewer (read-only)</option>
+            </select>
+          </label>
+          <span className="mode-pill">agent: {agentMode}</span>
+        </div>
       </header>
 
       <section className="prompt-bar">

@@ -1,14 +1,16 @@
 import type { ProcessableMessage } from '@a2ui/web_core';
+import type { UserRole } from '@a2ui-ops/catalog';
 
 export type ChatStreamEvent =
   | { type: 'text'; text: string }
   | { type: 'a2ui'; messages: ProcessableMessage[] }
   | { type: 'error'; message: string }
-  | { type: 'done'; mode: string };
+  | { type: 'done'; mode: string; role?: UserRole };
 
 export interface StreamChatOptions {
   prompt: string;
   rendererCapabilities: unknown;
+  role: UserRole;
   signal?: AbortSignal;
 }
 
@@ -34,11 +36,15 @@ function parseSseFrame(frame: string): ChatStreamEvent[] {
 export async function* streamChat({
   prompt,
   rendererCapabilities,
+  role,
   signal,
 }: StreamChatOptions): AsyncGenerator<ChatStreamEvent, void> {
   const response = await fetch('/api/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Ops-Role': role,
+    },
     body: JSON.stringify({
       prompt,
       metadata: {

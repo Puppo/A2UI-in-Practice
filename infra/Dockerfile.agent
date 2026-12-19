@@ -1,0 +1,31 @@
+# syntax=docker/dockerfile:1
+
+FROM node:26-slim AS base
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+RUN npm install -g pnpm@12.30.1
+
+FROM base AS build
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY packages/catalog/package.json packages/catalog/
+COPY apps/agent/package.json apps/agent/
+RUN pnpm install --frozen-lockfile --filter @a2ui-ops/agent...
+
+COPY packages/catalog packages/catalog
+COPY apps/agent apps/agent
+RUN pnpm --filter @a2ui-ops/catalog build && pnpm --filter @a2ui-ops/agent build
+RUN pnpm --filter @a2ui-ops/agent --prod deploy /prod/agent
+
+FROM node:26-slim AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=8080
+ENV REQUIRE_AUTH=true
+
+COPY --from=build /prod/agent ./
+COPY --from=build /app/apps/agent/dist ./dist
+
+USER node
+EXPOSE 8080
+CMD ["node", "dist/server.js"]
