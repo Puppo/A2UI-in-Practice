@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { A2uiSurface, MarkdownContext, type ReactCatalogComponent } from '@a2ui/react';
-import { renderMarkdown } from '@a2ui/markdown-it';
+import { A2uiSurface, type ReactCatalogComponent } from '@a2ui/react';
 import type { MessageProcessor, ProcessableMessage, SurfaceModel } from '@a2ui/web_core';
 
 export interface InspectorTurn {
@@ -63,11 +62,9 @@ export function SurfaceTurn({ turn }: SurfaceTurnProps) {
       )}
 
       <div className="surface-stage">
-        <MarkdownContext.Provider value={renderMarkdown}>
-          {surfaces.map((surface) => (
-            <A2uiSurface key={surface.id} surface={surface} />
-          ))}
-        </MarkdownContext.Provider>
+        {surfaces.map((surface) => (
+          <A2uiSurface key={surface.id} surface={surface} />
+        ))}
       </div>
 
       {showWireLog && (

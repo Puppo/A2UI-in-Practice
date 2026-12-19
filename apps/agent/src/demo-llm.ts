@@ -39,7 +39,7 @@ function buildHealthExpress(data: HealthToolPayload): string {
   }
 
   const lines: string[] = [
-    `Checked **${data.environment}** (${data.region}) — ${data.degradedCount} of ${data.services.length} services need attention.`,
+    `Checked ${data.environment} (${data.region}): ${data.degradedCount} of ${data.services.length} services need attention.`,
     '',
     '<a2ui>',
     `root = Column([summary_card, sep, ${rowVars.join(', ')}])`,
@@ -67,7 +67,7 @@ function buildIncidentExpress(incident: IncidentReport): string {
   const checkVars = incident.recommendedChecks.map((_, idx) => `chk_${idx}_card`);
 
   const lines: string[] = [
-    `Active **${incident.severity}** incident **${incident.id}** on \`${incident.service}\`. Use the tabs below to inspect the timeline, affected routes, and next diagnostic checks.`,
+    `Active ${incident.severity} incident ${incident.id} on ${incident.service}. Use the tabs below to inspect the timeline, affected routes, and next diagnostic checks.`,
     '',
     '<a2ui>',
     'root = Column([banner_card, triage_tabs])',
@@ -78,14 +78,14 @@ function buildIncidentExpress(incident: IncidentReport): string {
 
   incident.timeline.forEach((entry, idx) => {
     lines.push(
-      `tl_${idx}_card = Card(Column([Text("**${escapeExpressString(entry.timestamp)}** — ${escapeExpressString(entry.actor)}", variant="caption"), Text("${escapeExpressString(entry.summary)}")]))`,
+      `tl_${idx}_card = Card(Column([Text("${escapeExpressString(entry.timestamp)} — ${escapeExpressString(entry.actor)}", variant="caption"), Text("${escapeExpressString(entry.summary)}")]))`,
     );
   });
 
   lines.push(`endpoints_panel = Column([${endpointVars.join(', ')}])`);
   incident.affectedEndpoints.forEach((ep, idx) => {
     lines.push(
-      `ep_${idx}_card = Card(Column([Text("**${escapeExpressString(ep.route)}**"), Text("Errors: **${ep.errorRatePct}%** • p95: **${ep.p95LatencyMs} ms** • ${escapeExpressString(ep.statusCode)}", variant="caption")]))`,
+      `ep_${idx}_card = Card(Column([Text("**${escapeExpressString(ep.route)}**"), Text("Errors: ${ep.errorRatePct}% • p95: ${ep.p95LatencyMs} ms • ${escapeExpressString(ep.statusCode)}", variant="caption")]))`,
     );
   });
 

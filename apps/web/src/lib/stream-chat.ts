@@ -12,9 +12,24 @@ export interface StreamChatOptions {
   signal?: AbortSignal;
 }
 
+function parseSseFrame(frame: string): ChatStreamEvent[] {
+  const events: ChatStreamEvent[] = [];
+  for (const line of frame.split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    const json = line.slice(5).trim();
+    if (!json) continue;
+    try {
+      events.push(JSON.parse(json) as ChatStreamEvent);
+    } catch {
+      events.push({ type: 'error', message: 'Received a malformed SSE frame from the agent.' });
+    }
+  }
+  return events;
+}
+
 /**
- * Streams newline-delimited SSE frames from POST /api/chat and yields
- * parsed text and A2UI protocol envelopes as they arrive.
+ * Streams SSE frames from POST /api/chat and yields parsed text and
+ * A2UI protocol envelopes as they arrive.
  */
 export async function* streamChat({
   prompt,
@@ -47,22 +62,27 @@ export async function* streamChat({
       const { value, done } = await reader.read();
       if (done) break;
 
-      buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
 
       let boundary = buffer.indexOf('\n\n');
       while (boundary !== -1) {
         const frame = buffer.slice(0, boundary).trim();
         buffer = buffer.slice(boundary + 2);
-
-        for (const line of frame.split('\n')) {
-          if (!line.startsWith('data:')) continue;
-          const json = line.slice(5).trim();
-          if (json) {
-            yield JSON.parse(json) as ChatStreamEvent;
+        if (frame) {
+          for (const event of parseSseFrame(frame)) {
+            yield event;
           }
         }
-
         boundary = buffer.indexOf('\n\n');
+      }
+    }
+
+    // Flush any remaining UTF-8 bytes and trailing SSE frame on EOF.
+    buffer += decoder.decode().replace(/\r\n/g, '\n');
+    const trailing = buffer.trim();
+    if (trailing) {
+      for (const event of parseSseFrame(trailing)) {
+        yield event;
       }
     }
   } finally {

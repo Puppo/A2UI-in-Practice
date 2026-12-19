@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MessageProcessor } from '@a2ui/web_core';
 import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
-import type { ReactCatalogComponent } from '@a2ui/react';
+import { MarkdownContext, type ReactCatalogComponent } from '@a2ui/react';
+import { renderMarkdown } from '@a2ui/markdown-it';
 import { streamChat } from './lib/stream-chat';
 import { SurfaceTurn, type InspectorTurn } from './components/SurfaceTurn';
 
@@ -37,7 +38,7 @@ export default function App() {
     };
   }, []);
 
-  async function runPrompt(rawPrompt: string) {
+  async function runPrompt(rawPrompt: string, clearInput = false) {
     const trimmed = rawPrompt.trim();
     if (!trimmed || isStreaming) return;
 
@@ -61,7 +62,9 @@ export default function App() {
     };
 
     setTurns((prev) => [newTurn, ...prev]);
-    setPrompt('');
+    if (clearInput) {
+      setPrompt('');
+    }
     setIsStreaming(true);
 
     try {
@@ -77,10 +80,20 @@ export default function App() {
             ),
           );
         } else if (event.type === 'a2ui') {
-          processor.processMessages(event.messages);
+          const errors = processor.processMessagesWithErrors(event.messages);
+          const errorMessage = errors
+            .map((entry) => entry.error.message)
+            .filter(Boolean)
+            .join('; ');
           setTurns((prev) =>
             prev.map((t) =>
-              t.id === turnId ? { ...t, frames: [...t.frames, event.messages] } : t,
+              t.id === turnId
+                ? {
+                    ...t,
+                    frames: [...t.frames, event.messages],
+                    ...(errorMessage ? { error: errorMessage } : {}),
+                  }
+                : t,
             ),
           );
         } else if (event.type === 'error') {
@@ -108,7 +121,7 @@ export default function App() {
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    void runPrompt(prompt);
+    void runPrompt(prompt, true);
   }
 
   return (
@@ -153,18 +166,20 @@ export default function App() {
         </div>
       </section>
 
-      <main className="turns-feed">
-        {turns.length === 0 ? (
-          <div className="empty-state">
-            <p>
-              Pick one of the prompts above to watch the agent compose distinct A2UI v1.0
-              surfaces progressively — zero LLM-generated HTML or JSX.
-            </p>
-          </div>
-        ) : (
-          turns.map((turn) => <SurfaceTurn key={turn.id} turn={turn} />)
-        )}
-      </main>
+      <MarkdownContext.Provider value={renderMarkdown}>
+        <main className="turns-feed">
+          {turns.length === 0 ? (
+            <div className="empty-state">
+              <p>
+                Pick one of the prompts above to watch the agent compose distinct A2UI v1.0
+                surfaces progressively, with zero LLM-generated HTML or JSX.
+              </p>
+            </div>
+          ) : (
+            turns.map((turn) => <SurfaceTurn key={turn.id} turn={turn} />)
+          )}
+        </main>
+      </MarkdownContext.Provider>
     </div>
   );
 }

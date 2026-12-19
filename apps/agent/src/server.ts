@@ -5,10 +5,13 @@ import { BASIC_CATALOG_ID, createA2uiProcessor } from './a2ui-catalog.js';
 import { createOpsAgent, getAgentMode } from './agent.js';
 
 const PORT = Number(process.env.PORT ?? 8080);
+const MAX_BODY_BYTES = 64 * 1024;
+
+class PayloadTooLargeError extends Error {}
 
 interface ChatRequestBody {
-  prompt?: string;
-  metadata?: Record<string, unknown>;
+  prompt?: unknown;
+  metadata?: unknown;
 }
 
 function setCorsHeaders(res: ServerResponse): void {
@@ -19,14 +22,29 @@ function setCorsHeaders(res: ServerResponse): void {
 
 async function readJsonBody(req: IncomingMessage): Promise<ChatRequestBody> {
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
+
   for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    totalBytes += buffer.byteLength;
+    if (totalBytes > MAX_BODY_BYTES) {
+      throw new PayloadTooLargeError('Request body exceeds 64 KB limit.');
+    }
+    chunks.push(buffer);
   }
+
   const raw = Buffer.concat(chunks).toString('utf8').trim();
-  return raw ? (JSON.parse(raw) as ChatRequestBody) : {};
+  if (!raw) return {};
+
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new SyntaxError('Request body must be a JSON object.');
+  }
+  return parsed as ChatRequestBody;
 }
 
 function writeSseEvent(res: ServerResponse, payload: unknown): void {
+  if (res.writableEnded || res.destroyed) return;
   res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
@@ -57,16 +75,21 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
   let body: ChatRequestBody;
   try {
     body = await readJsonBody(req);
-  } catch {
-    res.writeHead(400, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Invalid JSON request body.' }));
+  } catch (error) {
+    const status = error instanceof PayloadTooLargeError ? 413 : 400;
+    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        error: error instanceof PayloadTooLargeError ? error.message : 'Invalid JSON request body.',
+      }),
+    );
     return;
   }
 
-  const prompt = body.prompt?.trim();
+  const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
   if (!prompt) {
     res.writeHead(400, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Missing required field: prompt.' }));
+    res.end(JSON.stringify({ error: 'Missing required string field: prompt.' }));
     return;
   }
 
@@ -91,6 +114,11 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
   });
   res.flushHeaders();
 
+  let clientDisconnected = false;
+  res.on('close', () => {
+    clientDisconnected = true;
+  });
+
   const agent = createOpsAgent(a2uiProcessor.promptSnippet);
   const runner = new InMemoryRunner({
     appName: 'cloud_ops_inspector',
@@ -111,6 +139,8 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
         streamingMode: StreamingMode.SSE,
       }),
     })) {
+      if (clientDisconnected) break;
+
       if (event.errorMessage) {
         writeSseEvent(res, { type: 'error', message: event.errorMessage });
         continue;
@@ -137,14 +167,18 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
       }
     }
 
-    emitStreamParts(res, a2uiStream.close());
-    writeSseEvent(res, { type: 'done', mode: getAgentMode() });
+    if (!clientDisconnected) {
+      emitStreamParts(res, a2uiStream.close());
+      writeSseEvent(res, { type: 'done', mode: getAgentMode() });
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unexpected agent error.';
     writeSseEvent(res, { type: 'error', message });
   } finally {
     await runner.close();
-    res.end();
+    if (!res.writableEnded) {
+      res.end();
+    }
   }
 }
 
@@ -172,7 +206,15 @@ const server = createServer((req, res) => {
   }
 
   if (req.method === 'POST' && url.pathname === '/api/chat') {
-    void handleChat(req, res);
+    handleChat(req, res).catch((error) => {
+      console.error('[agent] Unhandled error in /api/chat:', error);
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Internal server error.' }));
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
     return;
   }
 

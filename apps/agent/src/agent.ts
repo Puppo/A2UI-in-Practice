@@ -24,7 +24,8 @@ Always gather real data using your tools before answering:
 - Call get_incident_details for incident triage, payment failures, outages, timelines, or root-cause questions.
 
 Composition guidelines (Basic Catalog only):
-- Start with one concise sentence summarizing the operational state.
+- Start with one concise plain-text sentence (no Markdown) summarizing the operational state.
+- Use plain text (no Markdown) inside Text(..., variant="caption") components, since captions do not parse Markdown.
 - Follow with a single <a2ui>...</a2ui> block using the A2UI Express DSL.
 - Always write components top-down: assign \`root = ...\` on the first line inside \`<a2ui>\`, followed by parent containers and then child Cards so the UI streams progressively.
 - For service health overviews, render a top summary Card followed by a 2-column grid (Rows of Cards) where each service Card includes a status Icon ("check", "warning", or "error") and key metrics.
