@@ -8,6 +8,8 @@ This branch (`ep-1`) implements **Milestone 1 — From Chat to Declarative UI**:
 
 ## Quick Start
 
+Requires **Node.js 26+** (see `.nvmrc`) and **pnpm 12+**.
+
 ```bash
 pnpm install
 pnpm dev
