@@ -1,19 +1,22 @@
-# A2UI in Practice — Cloud Ops Inspector (`ep-3`)
+# A2UI in Practice — Cloud Ops Inspector (`ep-4`)
 
 Companion repository for the 4-part technical series **"A2UI in Practice: Declarative Generative UI with React, ADK, and Cloud Run"**.
 
-This branch (`ep-3`) implements **Milestone 3 — Production Deployment on Cloud Run (BFF, IAM, and Trust Boundaries)**:
-- `apps/web/bff/server.ts`: production BFF serving the static React build and proxying unbuffered SSE streams + actions to the private `agent-service` with Google Cloud IAM OIDC ID tokens (`roles/run.invoker`).
-- Role-based dynamic catalog filtering using `@a2ui/agent`'s `ComponentPruningTransformer`: `viewer` never receives `ActionForm`, while `operator` does.
-- Multi-stage Dockerfiles ([infra/Dockerfile.agent](infra/Dockerfile.agent), [infra/Dockerfile.web-bff](infra/Dockerfile.web-bff)) + [infra/deploy.sh](infra/deploy.sh) deploying `agent-service` with `--no-allow-unauthenticated`.
-- Prompt & UI injection test suite ([apps/agent/src/security/verify-injection.ts](apps/agent/src/security/verify-injection.ts) + [SECURITY_INJECTION_TEST.md](SECURITY_INJECTION_TEST.md)).
+This branch (`ep-4`) completes **Milestone 4 — Latency, Resilience & CI Testing**:
+- Server-side A2UI payload validation with targeted self-correction retry + graceful fallback (`apps/agent/src/resilience.ts`) and React Error Boundary (`apps/web/src/components/SurfaceErrorBoundary.tsx`).
+- Free-form generation vs. pre-structured templates (`apps/agent/src/templates.ts`) with *Time to First Component* (`ttfcMs`) logging and UI badge.
+- Vitest contract tests (`packages/catalog/src/catalog.test.ts`, `apps/agent/src/resilience.test.ts`).
+- Playwright intent-based E2E tests (`tests/e2e/ops-inspector.spec.ts`) asserting ARIA roles and interactive behavior.
+- Full CI workflow (`.github/workflows/ci.yml`).
 
 Run `cp .env.example .env` and uncomment one provider to use live Gemini or Vertex AI (loaded automatically via Node 26 `loadEnvFile`). Live mode defaults to `gemini-helium` (Google's fastest Gemini 4-generation model). Override it with `GEMINI_MODEL` (for example, `GEMINI_MODEL=gemini-4-hydrogen` if you need Vertex AI's `eu` multi-region).
 
 ## Verification
 
 ```bash
+pnpm install
 pnpm build
 pnpm typecheck
-pnpm --filter @a2ui-ops/agent exec tsx src/security/verify-injection.ts
+pnpm test
+pnpm test:e2e
 ```

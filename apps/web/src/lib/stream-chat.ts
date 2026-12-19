@@ -1,16 +1,31 @@
 import type { ProcessableMessage } from '@a2ui/web_core';
 import type { UserRole } from '@a2ui-ops/catalog';
 
+export type GenerationStrategy = 'freeform' | 'template';
+
+export interface TurnMetrics {
+  strategy: GenerationStrategy;
+  ttfcMs: number;
+  totalMs: number;
+  frameCount: number;
+  retryAttempts: number;
+  recoveredByRetry: boolean;
+  usedFallback: boolean;
+}
+
 export type ChatStreamEvent =
   | { type: 'text'; text: string }
   | { type: 'a2ui'; messages: ProcessableMessage[] }
+  | { type: 'retry'; attempt: number; reason: string }
+  | { type: 'fallback'; reason: string; retryAttempts: number; summary: string }
   | { type: 'error'; message: string }
-  | { type: 'done'; mode: string; role?: UserRole };
+  | { type: 'done'; mode: string; role?: UserRole; metrics?: TurnMetrics };
 
 export interface StreamChatOptions {
   prompt: string;
   rendererCapabilities: unknown;
   role: UserRole;
+  strategy: GenerationStrategy;
   signal?: AbortSignal;
 }
 
@@ -29,14 +44,11 @@ function parseSseFrame(frame: string): ChatStreamEvent[] {
   return events;
 }
 
-/**
- * Streams SSE frames from POST /api/chat and yields parsed text and
- * A2UI protocol envelopes as they arrive.
- */
 export async function* streamChat({
   prompt,
   rendererCapabilities,
   role,
+  strategy,
   signal,
 }: StreamChatOptions): AsyncGenerator<ChatStreamEvent, void> {
   const response = await fetch('/api/chat', {
@@ -47,6 +59,7 @@ export async function* streamChat({
     },
     body: JSON.stringify({
       prompt,
+      strategy,
       metadata: {
         a2uiRendererCapabilities: rendererCapabilities,
       },
@@ -83,7 +96,6 @@ export async function* streamChat({
       }
     }
 
-    // Flush any remaining UTF-8 bytes and trailing SSE frame on EOF.
     buffer += decoder.decode().replace(/\r\n/g, '\n');
     const trailing = buffer.trim();
     if (trailing) {

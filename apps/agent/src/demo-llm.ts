@@ -244,17 +244,37 @@ export class DemoOpsLlm extends BaseLlm {
 
     if (!latestToolName) {
       const normalized = latestUserText.toLowerCase();
+
+      // Deterministic fault-injection hooks for verifying retry recovery and graceful fallback.
+      if (normalized.includes('persistent malformed')) {
+        const invalid =
+          'Attempted to compose UI.\n\n<a2ui>\nroot = NonExistentChaosWidget(html="<script>boom()</script>")\n</a2ui>';
+        yield { partial: false, turnComplete: true, content: { role: 'model', parts: [{ text: invalid }] } };
+        return;
+      }
+      if (normalized.includes('recoverable malformed')) {
+        if (!latestUserText.startsWith('SELF_CORRECTION_RETRY:')) {
+          const invalid =
+            'Checking production state.\n\n<a2ui>\nroot = BrokenStatusBanner(severity="high")\n</a2ui>';
+          yield { partial: false, turnComplete: true, content: { role: 'model', parts: [{ text: invalid }] } };
+          return;
+        }
+      }
+
+      const originalRequestMatch = latestUserText.match(/Original request: "([^"]+)"/);
+      const intentText = (originalRequestMatch?.[1] ?? latestUserText).toLowerCase();
+
       const wantsMitigation =
-        normalized.includes('mitigate') ||
-        normalized.includes('scale') ||
-        normalized.includes('replica') ||
-        normalized.includes('remediate');
+        intentText.includes('mitigate') ||
+        intentText.includes('scale') ||
+        intentText.includes('replica') ||
+        intentText.includes('remediate');
       const wantsIncident =
-        normalized.includes('incident') ||
-        normalized.includes('payment') ||
-        normalized.includes('outage') ||
-        normalized.includes('error') ||
-        normalized.includes('triage');
+        intentText.includes('incident') ||
+        intentText.includes('payment') ||
+        intentText.includes('outage') ||
+        intentText.includes('error') ||
+        intentText.includes('triage');
 
       const functionCall = wantsMitigation
         ? {

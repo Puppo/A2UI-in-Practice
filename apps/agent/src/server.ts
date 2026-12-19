@@ -1,16 +1,16 @@
 import './load-env.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import { createRunConfig, InMemoryRunner, StreamingMode, type Event } from '@google/adk';
-import type { AgentToRendererMessage, StreamPart } from '@a2ui/agent';
+import type { AgentToRendererMessage } from '@a2ui/agent';
 import {
   MitigationSubmissionSchema,
   parseUserRole,
   type UserRole,
 } from '@a2ui-ops/catalog';
 import { createA2uiProcessor, OPS_CATALOG_ID } from './a2ui-catalog.js';
-import { createOpsAgent, getAgentMode } from './agent.js';
+import { getAgentMode } from './agent.js';
 import { applyMitigationAction } from './data/ops-data.js';
+import { runResilientA2uiTurn, type GenerationStrategy } from './resilience.js';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const MAX_BODY_BYTES = 64 * 1024;
@@ -23,6 +23,7 @@ class PayloadTooLargeError extends Error {}
 interface ChatRequestBody {
   prompt?: unknown;
   metadata?: unknown;
+  strategy?: unknown;
 }
 
 interface ActionRequestBody {
@@ -101,44 +102,6 @@ function writeSseEvent(res: ServerResponse, payload: unknown): void {
   res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
-function extractTextFromEvent(event: Event): string {
-  const parts = event.content?.parts ?? [];
-  let text = '';
-  for (const part of parts) {
-    if (part.text && !part.thought) {
-      text += part.text;
-    }
-  }
-  return text;
-}
-
-function enableSendDataModel(messages: AgentToRendererMessage[]): AgentToRendererMessage[] {
-  return messages.map((message) => {
-    if ('createSurface' in message && message.createSurface) {
-      return {
-        ...message,
-        createSurface: {
-          ...message.createSurface,
-          sendDataModel: true,
-        },
-      };
-    }
-    return message;
-  });
-}
-
-function emitStreamParts(res: ServerResponse, parts: StreamPart[]): void {
-  for (const part of parts) {
-    if (part.type === 'text') {
-      writeSseEvent(res, { type: 'text', text: part.text });
-    } else if (part.type === 'a2ui') {
-      writeSseEvent(res, { type: 'a2ui', messages: enableSendDataModel(part.a2ui) });
-    } else if (part.type === 'error') {
-      writeSseEvent(res, { type: 'error', message: part.error.message });
-    }
-  }
-}
-
 async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!isAuthorizedRequest(req)) {
     res.writeHead(401, { 'Content-Type': 'application/json' });
@@ -169,6 +132,8 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
     return;
   }
 
+  const strategy: GenerationStrategy = body.strategy === 'template' ? 'template' : 'freeform';
+
   let a2uiProcessor;
   try {
     a2uiProcessor = createA2uiProcessor(body.metadata, role);
@@ -195,60 +160,23 @@ async function handleChat(req: IncomingMessage, res: ServerResponse): Promise<vo
     clientDisconnected = true;
   });
 
-  const agent = createOpsAgent(a2uiProcessor.promptSnippet, role);
-  const runner = new InMemoryRunner({
-    appName: 'cloud_ops_inspector',
-    agent,
-  });
-
-  const a2uiStream = a2uiProcessor.openStream({ afterRejectedBlock: 'continue' });
-  let sawPartialText = false;
-
   try {
-    for await (const event of runner.runEphemeral({
-      userId: `ops-${role}`,
-      newMessage: {
-        role: 'user',
-        parts: [{ text: prompt }],
-      },
-      runConfig: createRunConfig({
-        streamingMode: StreamingMode.SSE,
-      }),
-    })) {
-      if (clientDisconnected) break;
-
-      if (event.errorMessage) {
-        writeSseEvent(res, { type: 'error', message: event.errorMessage });
-        continue;
-      }
-
-      const chunk = extractTextFromEvent(event);
-      if (!chunk) {
-        if (!event.partial) {
-          sawPartialText = false;
-        }
-        continue;
-      }
-
-      if (event.partial) {
-        sawPartialText = true;
-        emitStreamParts(res, a2uiStream.feed(chunk));
-      } else if (!sawPartialText) {
-        emitStreamParts(res, a2uiStream.feed(chunk));
-      } else {
-        sawPartialText = false;
-      }
-    }
-
-    if (!clientDisconnected) {
-      emitStreamParts(res, a2uiStream.close());
-      writeSseEvent(res, { type: 'done', mode: getAgentMode(), role });
-    }
+    const metrics = await runResilientA2uiTurn({
+      prompt,
+      role,
+      strategy,
+      processor: a2uiProcessor,
+      maxRetries: 1,
+      shouldAbort: () => clientDisconnected,
+      onEmit: (event) => writeSseEvent(res, event),
+    });
+    console.log(
+      `[metrics] strategy=${metrics.strategy} role=${role} ttfcMs=${metrics.ttfcMs} totalMs=${metrics.totalMs} frames=${metrics.frameCount} retries=${metrics.retryAttempts} fallback=${metrics.usedFallback}`,
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unexpected agent error.';
     writeSseEvent(res, { type: 'error', message });
   } finally {
-    await runner.close();
     if (!res.writableEnded) {
       res.end();
     }

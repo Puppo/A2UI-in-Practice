@@ -12,9 +12,13 @@
     "dev:agent": "pnpm --filter @a2ui-ops/agent dev",
     "dev:web": "pnpm --filter @a2ui-ops/web dev",
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
-    "typescript": "^7.1.2"
+    "@playwright/test": "^1.58.0",
+    "typescript": "^7.1.2",
+    "vitest": "^4.1.0"
   }
 }

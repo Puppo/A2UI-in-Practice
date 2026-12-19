@@ -4,7 +4,7 @@ import { MarkdownContext, type ReactCatalogComponent } from '@a2ui/react';
 import { renderMarkdown } from '@a2ui/markdown-it';
 import type { UserRole } from '@a2ui-ops/catalog';
 import { opsCatalog } from './catalog';
-import { streamChat } from './lib/stream-chat';
+import { streamChat, type GenerationStrategy } from './lib/stream-chat';
 import { SurfaceTurn, type InspectorTurn } from './components/SurfaceTurn';
 
 const QUICK_PROMPTS = [
@@ -19,6 +19,7 @@ export default function App() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [agentMode, setAgentMode] = useState<string>('unknown');
   const [role, setRole] = useState<UserRole>('operator');
+  const [strategy, setStrategy] = useState<GenerationStrategy>('freeform');
   const abortRef = useRef<AbortController | null>(null);
   const turnsRef = useRef<InspectorTurn[]>([]);
   turnsRef.current = turns;
@@ -137,12 +138,39 @@ export default function App() {
         prompt: trimmed,
         rendererCapabilities: capabilities,
         role,
+        strategy,
         signal: controller.signal,
       })) {
         if (event.type === 'text') {
           setTurns((prev) =>
             prev.map((t) =>
               t.id === turnId ? { ...t, leadText: `${t.leadText}${event.text}` } : t,
+            ),
+          );
+        } else if (event.type === 'retry') {
+          setTurns((prev) =>
+            prev.map((t) =>
+              t.id === turnId
+                ? {
+                    ...t,
+                    retryNotice: `Self-correction retry #${event.attempt} triggered after schema error.`,
+                  }
+                : t,
+            ),
+          );
+        } else if (event.type === 'fallback') {
+          setTurns((prev) =>
+            prev.map((t) =>
+              t.id === turnId
+                ? {
+                    ...t,
+                    fallback: {
+                      reason: event.reason,
+                      retryAttempts: event.retryAttempts,
+                      summary: event.summary,
+                    },
+                  }
+                : t,
             ),
           );
         } else if (event.type === 'a2ui') {
@@ -168,6 +196,11 @@ export default function App() {
           );
         } else if (event.type === 'done') {
           setAgentMode(event.mode);
+          if (event.metrics) {
+            setTurns((prev) =>
+              prev.map((t) => (t.id === turnId ? { ...t, metrics: event.metrics } : t)),
+            );
+          }
         }
       }
     } catch (error) {
@@ -200,6 +233,18 @@ export default function App() {
           </p>
         </div>
         <div className="header-controls">
+          <label className="role-switch">
+            <span>Mode</span>
+            <select
+              value={strategy}
+              onChange={(e) => setStrategy(e.target.value as GenerationStrategy)}
+              disabled={isStreaming}
+              aria-label="Generation strategy"
+            >
+              <option value="freeform">Free-form A2UI</option>
+              <option value="template">Pre-structured template</option>
+            </select>
+          </label>
           <label className="role-switch">
             <span>Role</span>
             <select
@@ -256,7 +301,9 @@ export default function App() {
               </p>
             </div>
           ) : (
-            turns.map((turn) => <SurfaceTurn key={turn.id} turn={turn} />)
+            turns.map((turn) => (
+              <SurfaceTurn key={turn.id} turn={turn} onRetryPrompt={(p) => void runPrompt(p)} />
+            ))
           )}
         </main>
       </MarkdownContext.Provider>
