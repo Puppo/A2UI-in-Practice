@@ -1,9 +1,22 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
+import { loadEnvFile } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { GoogleAuth } from 'google-auth-library';
 import { parseUserRole } from '@a2ui-ops/catalog';
+
+for (const candidate of [
+  fileURLToPath(new URL('../../../.env.local', import.meta.url)),
+  fileURLToPath(new URL('../../../.env', import.meta.url)),
+  fileURLToPath(new URL('../.env.local', import.meta.url)),
+  fileURLToPath(new URL('../.env', import.meta.url)),
+]) {
+  if (existsSync(candidate)) {
+    loadEnvFile(candidate);
+  }
+}
 
 const PORT = Number(process.env.PORT ?? 3000);
 const AGENT_URL = (process.env.AGENT_URL ?? 'http://localhost:8080').replace(/\/+$/, '');
