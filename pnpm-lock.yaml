@@ -254,7 +254,7 @@ importers:
   packages/catalog:
     dependencies:
       '@a2ui/web_core':
-        specifier: ^0.18.0
+        specifier: 0.18.0
         version: 0.18.0
       zod:
         specifier: ^3.25.76
