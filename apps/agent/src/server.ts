@@ -1,3 +1,4 @@
+import './load-env.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createRunConfig, InMemoryRunner, StreamingMode, type Event } from '@google/adk';
 import type { StreamPart } from '@a2ui/agent';

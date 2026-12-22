@@ -19,7 +19,7 @@ Open `http://localhost:5173` and try the two quick prompts:
 - **"Check production service health"** -> streams a 2x2 grid of service health cards.
 - **"Inspect payment incident"** -> streams a SEV-1 alert banner and a 3-tab triage layout (`Timeline`, `Affected Endpoints`, `Diagnostic Checks`).
 
-By default (when no API key is set), `apps/agent` runs in `demo` mode via a deterministic streaming `BaseLlm` (`apps/agent/src/demo-llm.ts`) inside the exact same ADK + `@a2ui/agent` pipeline. To run against live Gemini or Vertex AI:
+By default (when no API key is set), `apps/agent` runs in `demo` mode via a deterministic streaming `BaseLlm` (`apps/agent/src/demo-llm.ts`) inside the exact same ADK + `@a2ui/agent` pipeline. To run against live Gemini or Vertex AI, run `cp .env.example .env` and uncomment one provider (loaded automatically via Node 26 `loadEnvFile`), or pass env vars inline:
 
 ```bash
 # Gemini Developer API
