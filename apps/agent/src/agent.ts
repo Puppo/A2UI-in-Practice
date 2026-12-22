@@ -37,7 +37,7 @@ export function createOpsAgent(a2uiPromptSnippet: string): LlmAgent {
   const model =
     mode === 'demo'
       ? new DemoOpsLlm()
-      : (process.env.GEMINI_MODEL ?? 'gemini-2.5-flash');
+      : (process.env.GEMINI_MODEL ?? 'gemini-helium');
 
   return new LlmAgent({
     name: 'cloud_ops_inspector',

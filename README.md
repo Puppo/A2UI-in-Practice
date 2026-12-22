@@ -26,8 +26,10 @@ By default (when no API key is set), `apps/agent` runs in `demo` mode via a dete
 GEMINI_API_KEY=your-key pnpm dev
 
 # Or Vertex AI
-GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=your-project GOOGLE_CLOUD_LOCATION=europe-west1 pnpm dev
+GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=your-project GOOGLE_CLOUD_LOCATION=global pnpm dev
 ```
+
+Live mode defaults to `gemini-helium` (Google's fastest Gemini 4-generation model). Override it with `GEMINI_MODEL` (for example, `GEMINI_MODEL=gemini-4-hydrogen` if you need Vertex AI's `eu` multi-region).
 
 ## Verification
 
