@@ -2,7 +2,8 @@
 set -euo pipefail
 
 PROJECT_ID="${GOOGLE_CLOUD_PROJECT:?Set GOOGLE_CLOUD_PROJECT}"
-REGION="${GOOGLE_CLOUD_LOCATION:-europe-west1}"
+REGION="${CLOUD_RUN_REGION:-europe-west1}"
+VERTEX_LOCATION="${GOOGLE_CLOUD_LOCATION:-global}"
 REPO="${ARTIFACT_REPO:-a2ui-ops}"
 TAG="${IMAGE_TAG:-ep-3}"
 
@@ -26,7 +27,7 @@ gcloud run deploy agent-service \
   --no-allow-unauthenticated \
   --ingress=internal-and-cloud-load-balancing \
   --timeout=300 \
-  --set-env-vars="REQUIRE_AUTH=true,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${REGION}"
+  --set-env-vars="REQUIRE_AUTH=true,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION}"
 
 AGENT_URL="$(gcloud run services describe agent-service \
   --project="${PROJECT_ID}" \
