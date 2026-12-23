@@ -18,6 +18,7 @@ export default function App() {
   const [turns, setTurns] = useState<InspectorTurn[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [agentMode, setAgentMode] = useState<string>('unknown');
+  const [identity, setIdentity] = useState<string | null>(null);
   const [role, setRole] = useState<UserRole>('operator');
   const abortRef = useRef<AbortController | null>(null);
   const turnsRef = useRef<InspectorTurn[]>([]);
@@ -26,7 +27,16 @@ export default function App() {
   useEffect(() => {
     fetch('/health')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { mode?: string } | null) => {
+      .then(async (data: { mode?: string; bffAuthMode?: string } | null) => {
+        if (data?.bffAuthMode === 'iam') {
+          const response = await fetch('/api/me');
+          if (!response.ok) throw new Error('Session unavailable');
+          const user: { email: string; role: UserRole } = await response.json();
+          setIdentity(user.email);
+          setRole(user.role);
+        } else if (data?.mode) {
+          setIdentity('demo');
+        }
         if (data?.mode) setAgentMode(data.mode);
       })
       .catch(() => {
@@ -200,18 +210,22 @@ export default function App() {
           </p>
         </div>
         <div className="header-controls">
-          <label className="role-switch">
-            <span>Role</span>
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value as UserRole)}
-              disabled={isStreaming}
-              aria-label="Active RBAC role"
-            >
-              <option value="operator">operator (read + mitigate)</option>
-              <option value="viewer">viewer (read-only)</option>
-            </select>
-          </label>
+          {identity === 'demo' ? (
+            <label className="role-switch">
+              <span>Role</span>
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as UserRole)}
+                disabled={isStreaming}
+                aria-label="Active RBAC role"
+              >
+                <option value="operator">operator (read + mitigate)</option>
+                <option value="viewer">viewer (read-only)</option>
+              </select>
+            </label>
+          ) : (
+            <span className="mode-pill">{identity ? identity : 'Checking session…'}</span>
+          )}
           <span className="mode-pill">agent: {agentMode}</span>
         </div>
       </header>
