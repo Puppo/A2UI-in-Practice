@@ -1,6 +1,16 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('Cloud Ops Inspector — intent-based A2UI E2E', () => {
+  test('shows the signed-in user without a role selector in IAM mode', async ({ page }) => {
+    await page.route('**/health', route => route.fulfill({ json: { mode: 'demo', bffAuthMode: 'iam' } }));
+    await page.route('**/api/me', route => route.fulfill({
+      json: { email: 'user@example.com', role: 'operator' },
+    }));
+    await page.goto('/');
+    await expect(page.getByText('user@example.com')).toBeVisible();
+    await expect(page.getByLabel('Active RBAC role')).toHaveCount(0);
+  });
+
   test('renders custom StatusCard grid and compares template vs free-form TTFC', async ({
     page,
   }) => {
@@ -29,6 +39,19 @@ test.describe('Cloud Ops Inspector — intent-based A2UI E2E', () => {
 
     await page.getByRole('searchbox', { name: 'Filter metrics table' }).fill('webhooks');
     await expect(table.getByRole('row')).toHaveCount(2); // 1 header + 1 matching route
+  });
+
+  test('rejects an action for an unknown service', async ({ request }) => {
+    const response = await request.post('/api/action', {
+      headers: { 'X-Ops-Role': 'operator' },
+      data: {
+        action: {
+          name: 'mitigate_service',
+          context: { service: 'unknown', replicas: 8, reason: 'Extra capacity' },
+        },
+      },
+    });
+    expect(response.status()).toBe(404);
   });
 
   test('validates ActionForm locally and patches StatusCard in place on valid submit', async ({
@@ -82,6 +105,8 @@ test.describe('Cloud Ops Inspector — intent-based A2UI E2E', () => {
     await input.fill('Simulate persistent malformed payload');
     await page.getByRole('button', { name: 'Inspect', exact: true }).click();
     await expect(page.getByRole('alert', { name: 'Graceful fallback view' })).toBeVisible();
+    await expect(page.getByTestId('ttfc-badge').first()).toContainText('unavailable');
+    await expect(page.getByText('Attempted to compose UI.', { exact: true })).toHaveCount(1);
     await expect(page.getByText('Graceful fallback active')).toBeVisible();
   });
 });

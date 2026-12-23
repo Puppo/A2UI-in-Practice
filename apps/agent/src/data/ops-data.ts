@@ -193,14 +193,25 @@ export function queryIncident(query?: string): IncidentReport {
   return structuredClone(found);
 }
 
+function findMitigationTarget(service: string) {
+  const target = servicesState.find((svc) => svc.name.toLowerCase() === service.toLowerCase());
+  const incident = incidentsState.find((item) => item.service === target?.name);
+  return target && incident ? { target, incident } : undefined;
+}
+
+export function queryMitigationService(service: string) {
+  const match = findMitigationTarget(service);
+  return match && { ...match.target };
+}
+
 export function applyMitigationAction(params: {
   service: string;
   replicas: number;
   reason: string;
-}): MitigationResult {
-  const target =
-    servicesState.find((svc) => svc.name.toLowerCase() === params.service.toLowerCase()) ??
-    servicesState.find((svc) => svc.name === 'payments-worker')!;
+}): MitigationResult | undefined {
+  const match = findMitigationTarget(params.service);
+  if (!match) return undefined;
+  const { target, incident } = match;
 
   const previousReplicas = target.replicas;
   target.replicas = params.replicas;
@@ -222,7 +233,6 @@ export function applyMitigationAction(params: {
     target.uptimePct = 98.92;
   }
 
-  const incident = incidentsState[0]!;
   incident.status = target.status === 'healthy' ? 'stabilized' : 'mitigating';
   const appliedAt = new Date().toISOString();
   incident.timeline.push({

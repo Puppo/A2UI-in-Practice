@@ -5,7 +5,7 @@ export type GenerationStrategy = 'freeform' | 'template';
 
 export interface TurnMetrics {
   strategy: GenerationStrategy;
-  ttfcMs: number;
+  ttfcMs: number | null;
   totalMs: number;
   frameCount: number;
   retryAttempts: number;

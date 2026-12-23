@@ -8,5 +8,6 @@
     "lib": ["ES2024"],
     "types": ["node"]
   },
-  "include": ["bff"]
+  "include": ["bff"],
+  "exclude": ["bff/**/*.test.ts"]
 }

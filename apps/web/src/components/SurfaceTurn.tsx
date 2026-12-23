@@ -57,7 +57,7 @@ export function SurfaceTurn({ turn, onRetryPrompt }: SurfaceTurnProps) {
           {turn.streaming && <span className="badge badge-live">Streaming</span>}
           {turn.metrics && (
             <span className="badge badge-metric" data-testid="ttfc-badge">
-              {turn.metrics.strategy} • TTFC {turn.metrics.ttfcMs} ms
+              {turn.metrics.strategy} • First server frame {turn.metrics.ttfcMs === null ? 'unavailable' : `${turn.metrics.ttfcMs} ms`}
             </span>
           )}
           <button
@@ -70,7 +70,7 @@ export function SurfaceTurn({ turn, onRetryPrompt }: SurfaceTurnProps) {
         </div>
       </header>
 
-      {turn.leadText && <p className="turn-lead">{turn.leadText}</p>}
+      {!turn.fallback && turn.leadText && <p className="turn-lead">{turn.leadText}</p>}
 
       {turn.retryNotice && (
         <div className="turn-retry" role="status">

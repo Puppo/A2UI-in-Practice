@@ -244,6 +244,11 @@ async function handleAction(req: IncomingMessage, res: ServerResponse): Promise<
   }
 
   const result = applyMitigationAction(parsed.data);
+  if (!result) {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'No incident found for this service.' }));
+    return;
+  }
 
   const messages: AgentToRendererMessage[] = [
     {

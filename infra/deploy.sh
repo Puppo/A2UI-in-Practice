@@ -5,7 +5,12 @@ PROJECT_ID="${GOOGLE_CLOUD_PROJECT:?Set GOOGLE_CLOUD_PROJECT}"
 REGION="${CLOUD_RUN_REGION:-europe-west1}"
 VERTEX_LOCATION="${GOOGLE_CLOUD_LOCATION:-global}"
 REPO="${ARTIFACT_REPO:-a2ui-ops}"
-TAG="${IMAGE_TAG:-ep-3}"
+TAG="${IMAGE_TAG:-ep-4}"
+
+NETWORK="${VPC_NETWORK:?Set VPC_NETWORK}"
+SUBNET="${VPC_SUBNET:?Set VPC_SUBNET}"
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+AUDIENCE="/projects/${PROJECT_NUMBER}/locations/${REGION}/services/web-bff"
 
 AGENT_SA="ops-agent-sa@${PROJECT_ID}.iam.gserviceaccount.com"
 BFF_SA="ops-bff-sa@${PROJECT_ID}.iam.gserviceaccount.com"
@@ -27,28 +32,40 @@ gcloud run deploy agent-service \
   --no-allow-unauthenticated \
   --ingress=internal-and-cloud-load-balancing \
   --timeout=300 \
-  --set-env-vars="REQUIRE_AUTH=true,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION}"
+  --set-env-vars="REQUIRE_AUTH=true,OPS_AGENT_MODE=demo,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION}"
 
 AGENT_URL="$(gcloud run services describe agent-service \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
   --format='value(status.url)')"
 
-echo "==> Granting roles/run.invoker on agent-service ONLY to ${BFF_SA}..."
+echo "==> Granting roles/run.invoker on agent-service to ${BFF_SA}..."
 gcloud run services add-iam-policy-binding agent-service \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
   --member="serviceAccount:${BFF_SA}" \
   --role="roles/run.invoker"
 
-echo "==> Deploying public web-bff pointing to ${AGENT_URL}..."
+echo "==> Deploying IAP-protected web-bff pointing to ${AGENT_URL}..."
 gcloud run deploy web-bff \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
   --image="${BFF_IMAGE}" \
   --service-account="${BFF_SA}" \
-  --allow-unauthenticated \
+  --iap \
+  --no-allow-unauthenticated \
+  --network="${NETWORK}" --subnet="${SUBNET}" --vpc-egress=all-traffic \
   --timeout=300 \
-  --set-env-vars="AGENT_URL=${AGENT_URL},AGENT_AUTH_MODE=iam"
+  --set-env-vars="AGENT_URL=${AGENT_URL},AGENT_AUTH_MODE=iam,IAP_AUDIENCE=${AUDIENCE}"
+
+gcloud run services add-iam-policy-binding web-bff \
+  --project="${PROJECT_ID}" --region="${REGION}" \
+  --member="serviceAccount:service-${PROJECT_NUMBER}@gcp-sa-iap.iam.gserviceaccount.com" \
+  --role=roles/run.invoker
+
+gcloud iap web add-iam-policy-binding \
+  --project="${PROJECT_ID}" --region="${REGION}" \
+  --resource-type=cloud-run --service=web-bff \
+  --member=allAuthenticatedUsers --role=roles/iap.httpsResourceAccessor
 
 echo "==> Deployment complete."

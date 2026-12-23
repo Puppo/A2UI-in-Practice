@@ -12,7 +12,7 @@
     "dev:agent": "pnpm --filter @a2ui-ops/agent dev",
     "dev:web": "pnpm --filter @a2ui-ops/web dev",
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm --filter @a2ui-ops/catalog build && pnpm -r typecheck",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },

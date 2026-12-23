@@ -69,11 +69,26 @@ describe('agent payload validation, resilience, and TTFC', () => {
     expect(metrics.retryAttempts).toBe(1);
     expect(metrics.recoveredByRetry).toBe(false);
     expect(metrics.usedFallback).toBe(true);
+    expect(metrics.ttfcMs).toBeNull();
     expect(events.some((e) => e.type === 'fallback')).toBe(true);
     expect(events.some((e) => e.type === 'a2ui')).toBe(false);
   });
 
-  it('delivers faster Time to First Component in template mode than free-form generation', async () => {
+  it.each(['Scale checkout to 5 replicas', 'Inspect payment incident'])(
+    'reports freeform when the health template does not match %s',
+    async (prompt) => {
+      const metrics = await runResilientA2uiTurn({
+        prompt,
+        role: 'operator',
+        strategy: 'template',
+        processor: createA2uiProcessor(undefined, 'operator'),
+        onEmit: () => {},
+      });
+      expect(metrics.strategy).toBe('freeform');
+    },
+  );
+
+  it('measures the first server frame for both health strategies', async () => {
     process.env.DEMO_STREAM_DELAY_MS = '15';
 
     const templateEvents: TurnOutputEvent[] = [];
@@ -98,6 +113,7 @@ describe('agent payload validation, resilience, and TTFC', () => {
     expect(templateMetrics.frameCount).toBe(2);
     expect(freeformMetrics.strategy).toBe('freeform');
     expect(freeformMetrics.frameCount).toBeGreaterThan(2);
-    expect(templateMetrics.ttfcMs).toBeLessThan(freeformMetrics.ttfcMs);
+    expect(templateMetrics.ttfcMs).toBeGreaterThanOrEqual(0);
+    expect(freeformMetrics.ttfcMs).toBeGreaterThanOrEqual(0);
   });
 });

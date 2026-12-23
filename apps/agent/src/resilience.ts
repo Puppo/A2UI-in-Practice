@@ -10,7 +10,7 @@ export type GenerationStrategy = 'freeform' | 'template';
 
 export interface TurnMetrics {
   strategy: GenerationStrategy;
-  ttfcMs: number;
+  ttfcMs: number | null;
   totalMs: number;
   frameCount: number;
   retryAttempts: number;
@@ -131,7 +131,7 @@ async function runSingleAttempt(params: {
 /**
  * Executes a resilient A2UI generation turn:
  * - In `template` mode (for health queries), emits the pre-validated component tree immediately
- *   and patches only the Data Model for minimal Time to First Component (TTFC).
+ *   and patches only the Data Model for minimal time to first server frame (TTFC).
  * - In `freeform` mode, streams validated A2UI Express and runs a targeted self-correction retry
  *   when schema compilation fails, falling back gracefully if retries are exhausted.
  */
@@ -148,7 +148,7 @@ export async function runResilientA2uiTurn(params: {
   const maxRetries = params.maxRetries ?? 1;
   const shouldAbort = params.shouldAbort ?? (() => false);
 
-  let ttfcMs = -1;
+  let ttfcMs: number | null = null;
   let frameCount = 0;
   let retryAttempts = 0;
   let recoveredByRetry = false;
@@ -157,7 +157,7 @@ export async function runResilientA2uiTurn(params: {
   const emitTracked = (event: TurnOutputEvent) => {
     if (event.type === 'a2ui') {
       frameCount++;
-      if (ttfcMs < 0) {
+      if (ttfcMs === null) {
         ttfcMs = Math.round((performance.now() - startedAt) * 10) / 10;
       }
     }
@@ -167,23 +167,21 @@ export async function runResilientA2uiTurn(params: {
   // Pre-structured template path: emit layout instantly, populate Data Model only.
   const isHealthIntent =
     params.strategy === 'template' &&
-    !params.prompt.toLowerCase().includes('malformed') &&
-    !params.prompt.toLowerCase().includes('incident') &&
-    !params.prompt.toLowerCase().includes('mitigate');
+    /^check production service health[?.!]?$/i.test(params.prompt.trim());
 
   if (isHealthIntent) {
     emitTracked({
       type: 'text',
       text: 'Loaded pre-structured health template; populating live production metrics via Data Model patches.',
     });
-    emitTracked({ type: 'a2ui', messages: buildHealthTemplateSkeleton('main') });
+    emitTracked({ type: 'a2ui', messages: buildHealthTemplateSkeleton(params.role) });
     const services = queryServiceHealth();
     emitTracked({ type: 'a2ui', messages: buildHealthDataModelPatch(services, 'main') });
 
     const totalMs = Math.round((performance.now() - startedAt) * 10) / 10;
     const metrics: TurnMetrics = {
       strategy: 'template',
-      ttfcMs: ttfcMs < 0 ? totalMs : ttfcMs,
+      ttfcMs,
       totalMs,
       frameCount,
       retryAttempts: 0,
@@ -221,6 +219,8 @@ export async function runResilientA2uiTurn(params: {
     }
 
     lastError = result.schemaError;
+    // Replaying a partially emitted surface could create the same ID twice.
+    if (result.hadA2ui) break;
     if (attempt < maxRetries) {
       retryAttempts++;
       emitTracked({ type: 'retry', attempt: retryAttempts, reason: lastError });
@@ -236,14 +236,14 @@ export async function runResilientA2uiTurn(params: {
       retryAttempts,
       summary:
         lastText.trim() ||
-        'The agent could not produce a schema-valid UI after retrying. Operational data remains intact; retry or inspect the raw error details.',
+        'The agent could not complete a schema-valid UI. Operational data remains intact; retry or inspect the raw error details.',
     });
   }
 
   const totalMs = Math.round((performance.now() - startedAt) * 10) / 10;
   const metrics: TurnMetrics = {
-    strategy: params.strategy,
-    ttfcMs: ttfcMs < 0 ? totalMs : ttfcMs,
+    strategy: 'freeform',
+    ttfcMs,
     totalMs,
     frameCount,
     retryAttempts,

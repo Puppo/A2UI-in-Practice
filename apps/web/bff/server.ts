@@ -5,7 +5,7 @@ import { extname, join, normalize } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { GoogleAuth } from 'google-auth-library';
-import { parseUserRole } from '@a2ui-ops/catalog';
+import { authenticate, isSameOriginJson, type Session } from './auth.js';
 
 for (const candidate of [
   fileURLToPath(new URL('../../../.env.local', import.meta.url)),
@@ -21,6 +21,11 @@ for (const candidate of [
 const PORT = Number(process.env.PORT ?? 3000);
 const AGENT_URL = (process.env.AGENT_URL ?? 'http://localhost:8080').replace(/\/+$/, '');
 const AGENT_AUTH_MODE = process.env.AGENT_AUTH_MODE ?? (AGENT_URL.startsWith('https://') ? 'iam' : 'dev');
+const demo = AGENT_AUTH_MODE === 'dev' && !process.env.K_SERVICE && process.env.NODE_ENV !== 'production';
+const audience = demo ? false : (process.env.IAP_AUDIENCE?.trim() ?? '');
+if (!demo && (AGENT_AUTH_MODE !== 'iam' || !audience)) {
+  throw new Error('Production requires AGENT_AUTH_MODE=iam and IAP_AUDIENCE.');
+}
 const LOCAL_BFF_TOKEN = process.env.AGENT_LOCAL_TOKEN;
 const STATIC_DIR = fileURLToPath(new URL('../dist', import.meta.url));
 
@@ -74,10 +79,7 @@ async function readRawBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function proxySseChat(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const role = parseUserRole(
-    Array.isArray(req.headers['x-ops-role']) ? req.headers['x-ops-role'][0] : req.headers['x-ops-role'],
-  );
+async function proxySseChat(req: IncomingMessage, res: ServerResponse, role: Session['role']): Promise<void> {
   const body = await readRawBody(req);
   const upstreamAbort = new AbortController();
 
@@ -130,10 +132,8 @@ async function proxyJsonPost(
   req: IncomingMessage,
   res: ServerResponse,
   upstreamPath: string,
+  role: Session['role'],
 ): Promise<void> {
-  const role = parseUserRole(
-    Array.isArray(req.headers['x-ops-role']) ? req.headers['x-ops-role'][0] : req.headers['x-ops-role'],
-  );
   const body = await readRawBody(req);
   const headers = await buildAgentAuthHeaders(role);
   const upstream = await fetch(`${AGENT_URL}${upstreamPath}`, {
@@ -170,8 +170,28 @@ async function serveStatic(pathname: string, res: ServerResponse): Promise<void>
   }
 }
 
-const server = createServer((req, res) => {
-  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+const server = createServer(async (req, res) => {
+  const url = new URL('http://localhost/' + (req.url ?? '').replace(/^\/+/, ''));
+  let session: Session | null;
+  try {
+    session = await authenticate(req.headers, audience);
+  } catch {
+    res.writeHead(503).end('Identity verification unavailable');
+    return;
+  }
+  if (!session) {
+    res.writeHead(401).end('Authentication required');
+    return;
+  }
+  if (!session.demo && req.method === 'POST' && !isSameOriginJson(req.headers)) {
+    res.writeHead(403).end('Expected same-origin JSON');
+    return;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/me') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(session));
+    return;
+  }
 
   if (req.method === 'GET' && url.pathname === '/health') {
     buildAgentAuthHeaders('viewer')
@@ -195,7 +215,7 @@ const server = createServer((req, res) => {
   }
 
   if (req.method === 'POST' && url.pathname === '/api/chat') {
-    proxySseChat(req, res).catch((error) => {
+    proxySseChat(req, res, session.role).catch((error) => {
       console.error('[bff] SSE proxy error:', error);
       if (!res.headersSent) {
         res.writeHead(502, { 'Content-Type': 'application/json' });
@@ -208,7 +228,7 @@ const server = createServer((req, res) => {
   }
 
   if (req.method === 'POST' && url.pathname === '/api/action') {
-    proxyJsonPost(req, res, '/api/action').catch((error) => {
+    proxyJsonPost(req, res, '/api/action', session.role).catch((error) => {
       console.error('[bff] Action proxy error:', error);
       res.writeHead(502, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Failed to forward action to agent service.' }));
