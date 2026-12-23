@@ -18,8 +18,8 @@ AGENT_IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/agent:${TAG}"
 BFF_IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/web-bff:${TAG}"
 
 echo "==> Building and pushing container images..."
-docker build -f infra/Dockerfile.agent -t "${AGENT_IMAGE}" .
-docker build -f infra/Dockerfile.web-bff -t "${BFF_IMAGE}" .
+docker build --platform linux/amd64 -f infra/Dockerfile.agent -t "${AGENT_IMAGE}" .
+docker build --platform linux/amd64 -f infra/Dockerfile.web-bff -t "${BFF_IMAGE}" .
 docker push "${AGENT_IMAGE}"
 docker push "${BFF_IMAGE}"
 
@@ -31,7 +31,7 @@ gcloud run deploy agent-service \
   --service-account="${AGENT_SA}" \
   --no-allow-unauthenticated \
   --ingress=internal-and-cloud-load-balancing \
-  --timeout=300 \
+  --max=2 --timeout=300 \
   --set-env-vars="REQUIRE_AUTH=true,OPS_AGENT_MODE=demo,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION}"
 
 AGENT_URL="$(gcloud run services describe agent-service \
@@ -55,7 +55,7 @@ gcloud run deploy web-bff \
   --iap \
   --no-allow-unauthenticated \
   --network="${NETWORK}" --subnet="${SUBNET}" --vpc-egress=all-traffic \
-  --timeout=300 \
+  --max=2 --timeout=300 \
   --set-env-vars="AGENT_URL=${AGENT_URL},AGENT_AUTH_MODE=iam,IAP_AUDIENCE=${AUDIENCE}"
 
 gcloud run services add-iam-policy-binding web-bff \
@@ -68,4 +68,6 @@ gcloud iap web add-iam-policy-binding \
   --resource-type=cloud-run --service=web-bff \
   --member=allAuthenticatedUsers --role=roles/iap.httpsResourceAccessor
 
-echo "==> Deployment complete."
+BFF_URL="$(gcloud run services describe web-bff --project="$PROJECT_ID" --region="$REGION" --format='value(status.url)')"
+echo "Open $BFF_URL in a regular browser. Check /api/me and /health after signing in."
+echo "If IAP reports missing OAuth credentials, see Google sign-in in README.md."
