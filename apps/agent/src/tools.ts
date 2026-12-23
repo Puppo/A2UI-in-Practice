@@ -1,6 +1,6 @@
 import { FunctionTool } from '@google/adk';
 import { z } from 'zod';
-import { queryIncident, queryServiceHealth } from './data/ops-data.js';
+import { queryIncident, queryMitigationService, queryServiceHealth } from './data/ops-data.js';
 
 export const getServiceHealthTool = new FunctionTool({
   name: 'get_service_health',
@@ -51,8 +51,8 @@ export const getMitigationPlanTool = new FunctionTool({
       .describe('Target service to mitigate (defaults to "payments-worker").'),
   }),
   execute: ({ serviceName }) => {
-    const services = queryServiceHealth(serviceName ?? 'payments-worker');
-    const target = services[0]!;
+    const target = queryMitigationService(serviceName ?? 'payments-worker');
+    if (!target) return { error: 'No incident found for this service.' };
     return {
       service: target,
       suggestedReplicas: Math.max(6, target.replicas + 4),
