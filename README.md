@@ -1,39 +1,58 @@
-# A2UI in Practice — Cloud Ops Inspector (`ep-1`)
+# Cloud Ops Inspector · Streaming UI
 
-Companion repository for the 4-part technical series **"A2UI in Practice: Declarative Generative UI with React, ADK, and Cloud Run"**.
+**A2UI in Practice · Episode 1 of 4**
 
-This branch (`ep-1`) implements **Milestone 1 — From Chat to Declarative UI**:
-- `apps/agent`: Node.js + Google ADK (`@google/adk`) + `@a2ui/agent` wired with the A2UI v1.0 Basic Catalog, deterministic Cloud Ops Inspector mock data (`apps/agent/src/data/ops-data.ts`), and an HTTP SSE streaming endpoint (`POST /api/chat`).
-- `apps/web`: React + Vite client rendering streamed A2UI v1.0 surfaces progressively with `@a2ui/react` and `@a2ui/web_core`.
+[All demos](https://github.com/Puppo/A2UI-in-Practice/tree/main) · **Streaming UI** · [Custom components](https://github.com/Puppo/A2UI-in-Practice/tree/ep-2) · [Access control](https://github.com/Puppo/A2UI-in-Practice/tree/ep-3) · [Recovery and testing](https://github.com/Puppo/A2UI-in-Practice/tree/ep-4)
 
-## Quick Start
+How does one prompt produce a grid of cards and another a set of tabs? Follow a Google ADK tool call through the A2UI Basic Catalog to a React surface.
 
-Requires **Node.js 26+** (see `.nvmrc`) and **pnpm 12+**.
+## Run locally
+
+Use **Node.js 26** and **pnpm 12** in a Unix shell. Stop any previous demo servers. If you already have the repository, start at `git switch` from its root. Demo mode uses scripted responses and mock services, so you can follow along without an API key or a cloud account.
 
 ```bash
-pnpm install
-pnpm dev
+git clone https://github.com/Puppo/A2UI-in-Practice.git
+cd A2UI-in-Practice
+git switch ep-1
+pnpm install --frozen-lockfile
+OPS_AGENT_MODE=demo pnpm dev
 ```
 
-Open `http://localhost:5173` and try the two quick prompts:
-- **"Check production service health"** -> streams a 2x2 grid of service health cards.
-- **"Inspect payment incident"** -> streams a SEV-1 alert banner and a 3-tab triage layout (`Timeline`, `Affected Endpoints`, `Diagnostic Checks`).
+Open [localhost:5173](http://localhost:5173). Vite forwards API requests to the agent on port 8080.
 
-By default (when no API key is set), `apps/agent` runs in `demo` mode via a deterministic streaming `BaseLlm` (`apps/agent/src/demo-llm.ts`) inside the exact same ADK + `@a2ui/agent` pipeline. To run against live Gemini or Vertex AI, run `cp .env.example .env` and uncomment one provider (loaded automatically via Node 26 `loadEnvFile`), or pass env vars inline:
+## Two prompts, two layouts
+
+1. Select **Check production service health**. Expand **A2UI frames**. The first message creates a surface with a `root` column. The next one adds the summary card. Follow the remaining frames until you can account for all four services.
+2. Select **Inspect payment incident**. Open the browser's Network tab, then switch from **Timeline** to **Affected Endpoints** and back. The tabs already have their data, so you won't see another `POST /api/chat`.
+
+In demo mode you should see **9 frames** for the health check and **16** for the incident. Both use a surface named `main`. Each answer has its own message processor, so the two layouts can stay on screen together.
+
+## Follow one card through the code
+
+| Step | Where to look |
+| --- | --- |
+| Read service metrics | [ADK tools](apps/agent/src/tools.ts) query the [mock dataset](apps/agent/src/data/ops-data.ts). |
+| Describe the layout | [DemoOpsLlm](apps/agent/src/demo-llm.ts) emits A2UI Express. Find `summary_card`. |
+| Validate and stream | [Catalog negotiation](apps/agent/src/a2ui-catalog.ts) selects the Basic Catalog. The [HTTP server](apps/agent/src/server.ts) streams the resulting messages as server-sent events. |
+| Render the answer | [App.tsx](apps/web/src/App.tsx) processes each batch. [SurfaceTurn.tsx](apps/web/src/components/SurfaceTurn.tsx) mounts the surface. |
+
+> [!TIP]
+> Want to see why ordering matters? In `buildHealthExpress`, move the `root` assignment after the service cards, just before `</a2ui>`. Run the health prompt again. In our demo the same dashboard arrived in one frame. Undo the edit before switching branches.
+
+## Verify the build
 
 ```bash
-# Gemini Developer API
-GEMINI_API_KEY=your-key pnpm dev
-
-# Or Vertex AI
-GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=your-project GOOGLE_CLOUD_LOCATION=global pnpm dev
-```
-
-Live mode defaults to `gemini-helium` (Google's fastest Gemini 4-generation model). Override it with `GEMINI_MODEL` (for example, `GEMINI_MODEL=gemini-4-hydrogen` if you need Vertex AI's `eu` multi-region).
-
-## Verification
-
-```bash
-pnpm typecheck
 pnpm build
+pnpm typecheck
 ```
+
+<details>
+<summary>Use Gemini or Vertex AI locally</summary>
+
+Copy [.env.example](.env.example) to `.env.local` in the repository root and configure one provider. Choose a model available to your account with `GEMINI_MODEL`. Restart without `OPS_AGENT_MODE=demo`. Live calls can incur charges and produce different layouts.
+
+</details>
+
+---
+
+**Next** · [Episode 2 — Custom components →](https://github.com/Puppo/A2UI-in-Practice/tree/ep-2)
