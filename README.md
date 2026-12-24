@@ -1,19 +1,78 @@
-# A2UI in Practice — Cloud Ops Inspector (`ep-4`)
+# Cloud Ops Inspector · Recovery and testing
 
-Companion repository for the 4-part technical series **"A2UI in Practice: Declarative Generative UI with React, ADK, and Cloud Run"**.
+**A2UI in Practice · Episode 4 of 4**
 
-This branch (`ep-4`) completes **Milestone 4 — Latency, Resilience & CI Testing**:
-- Server-side A2UI payload validation with targeted self-correction retry + graceful fallback (`apps/agent/src/resilience.ts`) and React Error Boundary (`apps/web/src/components/SurfaceErrorBoundary.tsx`).
-- Free-form generation vs. pre-structured templates (`apps/agent/src/templates.ts`) with time to the first server-side A2UI frame (`ttfcMs`) logging and UI badge.
-- Vitest contract tests (`packages/catalog/src/catalog.test.ts`, `apps/agent/src/resilience.test.ts`).
-- Playwright intent-based E2E tests (`tests/e2e/ops-inspector.spec.ts`) asserting ARIA roles and interactive behavior.
-- Full CI workflow (`.github/workflows/ci.yml`).
+[All demos](https://github.com/Puppo/A2UI-in-Practice/tree/main) · [Streaming UI](https://github.com/Puppo/A2UI-in-Practice/tree/ep-1) · [Custom components](https://github.com/Puppo/A2UI-in-Practice/tree/ep-2) · [Access control](https://github.com/Puppo/A2UI-in-Practice/tree/ep-3) · **Recovery and testing**
 
-Run `cp .env.example .env` and uncomment one provider to use live Gemini or Vertex AI (loaded automatically via Node 26 `loadEnvFile`). Live mode defaults to `gemini-helium` (Google's fastest Gemini 4-generation model). Override it with `GEMINI_MODEL` (for example, `GEMINI_MODEL=gemini-4-hydrogen` if you need Vertex AI's `eu` multi-region).
+What does the user see when the agent asks for a component that doesn’t exist? Trigger two failures, compare two ways to build the same dashboard and test the result in Playwright.
 
-`ttfcMs` is null when no A2UI frame is emitted. It excludes browser rendering and network delivery. Demo mode adds artificial streaming delays.
+## Run locally
+
+Use **Node.js 26** and **pnpm 12** in a Unix shell. Stop any previous demo servers. If you already have the repository, start at `git switch` from its root. Demo mode uses scripted responses and mock services, so you can follow along without an API key or a cloud account.
+
+```bash
+git clone https://github.com/Puppo/A2UI-in-Practice.git
+cd A2UI-in-Practice
+git switch ep-4
+pnpm install --frozen-lockfile
+pnpm build
+OPS_AGENT_MODE=demo DEMO_STREAM_DELAY_MS=5 pnpm dev
+```
+
+Open [localhost:5173](http://localhost:5173). Vite forwards API requests to the agent on port 8080.
+
+## Break a response
+
+Select **Free-form A2UI**. Enter each prompt in the input and click **Inspect**.
+
+| Prompt | What to look for |
+| --- | --- |
+| `Simulate recoverable malformed payload` | One retry, then populated service cards. |
+| `Simulate persistent malformed payload` | A fallback with a retry button, zero A2UI frames and an unavailable timing value. The previous answer stays on screen. |
+
+The [scripted model](apps/agent/src/demo-llm.ts) makes both failures reproducible. The [retry loop](apps/agent/src/resilience.ts) can try once more when validation fails before the first A2UI frame. After a valid frame it skips the retry to avoid creating a duplicate surface. A separate [React error boundary](apps/web/src/components/SurfaceErrorBoundary.tsx) handles rendering failures.
+
+## Compare the same dashboard
+
+1. Click **Check production service health** in **Free-form A2UI** mode. Expand **A2UI frames**.
+2. Select **Pre-structured template** and repeat the prompt. The [template](apps/agent/src/templates.ts) sends the layout first and fills in the service data in a second batch. Look for `/services/0/name`.
+3. Keep the template selected and click **Inspect payment incident**. The badge switches back to `freeform` because only the health prompt has a template.
+
+> [!NOTE]
+> **First server frame** measures the time until the server emits its first A2UI event. The terminal logs it as `ttfcMs`. Browser rendering and network delivery happen later. Restart with `DEMO_STREAM_DELAY_MS=0` to see how much of the difference comes from the simulated stream.
+
+## Update a service card
+
+Choose **Mitigate payments-worker incident** as **operator**. Enter `8` replicas and use `short` as the reason. The form rejects it locally. Try `Scale payments-worker during peak traffic` and watch the card update. Switch to **viewer** and ask again to see the read-only response.
+
+## Run the tests
+
+After the build, run the [contract tests](apps/agent/src/resilience.test.ts) and [browser tests](tests/e2e/ops-inspector.spec.ts). Playwright starts the compiled BFF and agent on ports 3100 and 8100. Keep both ports free.
+
+```bash
+pnpm typecheck
+pnpm test
+pnpm exec playwright install chromium
+pnpm test:e2e
+```
+
+The [CI workflow](.github/workflows/ci.yml) runs the same suites. The tests check what users can see and do, so moving a card to another row should leave them green.
+
+## Verify the catalog
+
+Run `node apps/agent/dist/security/verify-injection.js` after building. The [verification script](apps/agent/src/security/verify-injection.ts) feeds three descriptions directly to the processor. Each must produce an error and zero A2UI messages. The catalog rejects `ScriptTag` and `RawHtml` for operators and excludes `ActionForm` for viewers. This checks catalog validation independently of a live model.
+
+<details>
+<summary>Use Gemini or Vertex AI locally</summary>
+
+Copy [.env.example](.env.example) to `.env.local` in the repository root and configure one provider. Choose a model available to your account with `GEMINI_MODEL`. Restart without `OPS_AGENT_MODE=demo`. Live calls can incur charges and produce different layouts.
+
+</details>
 
 ## Google sign-in
+
+<details>
+<summary>Optional deployment to Cloud Run · Setup, OAuth and cleanup</summary>
 
 Use a **dedicated, billing-enabled test project**. The script grants `allAuthenticatedUsers` access to the IAP resource for `web-bff`. Every admitted human user can change the mock data on the serving instance. Keep the OAuth app in Testing and add only your testers for a private rehearsal. Never connect this policy to real operations.
 
@@ -72,12 +131,4 @@ When the rehearsal ends, remove the billable resources or delete the dedicated p
 
 The BFF verifies the signed IAP assertion for `/projects/PROJECT_NUMBER/locations/REGION/services/web-bff`, rejects service account email addresses and requires same-origin JSON POST requests. Local tests don't validate cloud policies.
 
-## Verification
-
-```bash
-pnpm install
-pnpm build
-pnpm typecheck
-pnpm test
-pnpm test:e2e
-```
+</details>
