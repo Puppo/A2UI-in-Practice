@@ -81,6 +81,8 @@ pnpm typecheck
 
 ## Verify the catalog
 
+See [Prompt and UI injection verification](SECURITY_INJECTION_TEST.md) for the payloads and expected results.
+
 Run `node apps/agent/dist/security/verify-injection.js` after building. The [verification script](apps/agent/src/security/verify-injection.ts) feeds three descriptions directly to the processor. Each must produce an error and zero A2UI messages. The catalog rejects `ScriptTag` and `RawHtml` for operators and excludes `ActionForm` for viewers. This checks catalog validation independently of a live model.
 
 <details>
