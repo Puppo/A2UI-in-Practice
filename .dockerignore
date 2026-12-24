@@ -4,5 +4,4 @@ dist-bff/
 .git/
 .env
 .env.local
-docs/
 *.log

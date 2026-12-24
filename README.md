@@ -1,16 +1,99 @@
-# A2UI in Practice — Cloud Ops Inspector (`ep-3`)
+# Cloud Ops Inspector · Access control
 
-Companion repository for the 4-part technical series **"A2UI in Practice: Declarative Generative UI with React, ADK, and Cloud Run"**.
+**A2UI in Practice · Episode 3 of 4**
 
-This branch (`ep-3`) implements **Milestone 3 — Production Deployment on Cloud Run (BFF, IAM, and Trust Boundaries)**:
-- `apps/web/bff/server.ts`: production BFF serving the static React build and proxying unbuffered SSE streams + actions to the private `agent-service` with Google Cloud IAM OIDC ID tokens (`roles/run.invoker`).
-- Role-based dynamic catalog filtering using `@a2ui/agent`'s `ComponentPruningTransformer`: `viewer` never receives `ActionForm`, while `operator` does.
-- Multi-stage Dockerfiles ([infra/Dockerfile.agent](infra/Dockerfile.agent), [infra/Dockerfile.web-bff](infra/Dockerfile.web-bff)) + [infra/deploy.sh](infra/deploy.sh) deploying `agent-service` with `--no-allow-unauthenticated`.
-- Prompt & UI injection test suite ([apps/agent/src/security/verify-injection.ts](apps/agent/src/security/verify-injection.ts) + [SECURITY_INJECTION_TEST.md](SECURITY_INJECTION_TEST.md)).
+[All demos](https://github.com/Puppo/A2UI-in-Practice/tree/main) · [Streaming UI](https://github.com/Puppo/A2UI-in-Practice/tree/ep-1) · [Custom components](https://github.com/Puppo/A2UI-in-Practice/tree/ep-2) · **Access control** · [Recovery and testing](https://github.com/Puppo/A2UI-in-Practice/tree/ep-4)
 
-Run `cp .env.example .env` and uncomment one provider to use live Gemini or Vertex AI (loaded automatically via Node 26 `loadEnvFile`). Live mode defaults to `gemini-helium` (Google's fastest Gemini 4-generation model). Override it with `GEMINI_MODEL` (for example, `GEMINI_MODEL=gemini-4-hydrogen` if you need Vertex AI's `eu` multi-region).
+Who can scale a service? Compare two roles locally, then see how Google Cloud Run and Identity-Aware Proxy (IAP) protect a shared demo.
+
+## Run locally
+
+Use **Node.js 26** and **pnpm 12** in a Unix shell. Stop any previous demo servers. If you already have the repository, start at `git switch` from its root. Demo mode uses scripted responses and mock services, so you can follow along without an API key or a cloud account.
+
+```bash
+git clone https://github.com/Puppo/A2UI-in-Practice.git
+cd A2UI-in-Practice
+git switch ep-3
+pnpm install --frozen-lockfile
+pnpm build
+```
+
+Start the agent in one terminal. The example token is for local use only.
+
+```bash
+PORT=8080 OPS_AGENT_MODE=demo REQUIRE_AUTH=true AGENT_LOCAL_TOKEN=local-demo node apps/agent/dist/server.js
+```
+
+Start the backend for frontend (BFF) in a second terminal from the same directory.
+
+```bash
+PORT=3000 AGENT_URL=http://localhost:8080 AGENT_AUTH_MODE=dev AGENT_LOCAL_TOKEN=local-demo node apps/web/dist-bff/server.js
+```
+
+## Try both roles
+
+Open [localhost:3000](http://localhost:3000). Select **Mitigate payments-worker incident** once for each role and expand **A2UI frames**.
+
+| Local role | What the agent can send | What the server allows |
+| --- | --- | --- |
+| Viewer | A status card and a read-only explanation | Read data. A direct action returns HTTP 403. |
+| Operator | The same card and a scaling form | Apply a valid change to a service with a matching incident. |
+
+Search for `"component": "ActionForm"`. The viewer's explanation mentions the word `ActionForm`, but only the operator gets the component. Try setting the replicas to `2` and then `8` with the reason `Scale payments-worker during peak traffic`. The status changes from **CRITICAL** to **HEALTHY**.
+
+### Who makes the decision?
+
+```mermaid
+flowchart LR
+    Browser -->|Local role selector| BFF
+    Browser -->|Google sign-in| IAP
+    IAP -->|Signed identity| BFF
+    BFF -->|Role and service credentials| Agent
+    Agent --> Catalog
+    Agent -->|Validate action| Data[Mock services]
+```
+
+The [backend for frontend](apps/web/bff/server.ts) serves React and proxies API requests. Locally it accepts a role from the browser. On Cloud Run, [auth.ts](apps/web/bff/auth.ts) verifies the IAP assertion and assigns the demo role. The [agent](apps/agent/src/server.ts) checks actions independently of the [role-specific catalog](apps/agent/src/a2ui-catalog.ts).
+
+## Check the API
+
+With both processes running, try these in a third terminal. The agent requires the local token. The BFF supplies it, but a viewer still can't apply an action.
+
+```bash
+# 401 — missing token
+curl -i http://localhost:8080/api/action -d '{}'
+
+# 403 — read-only role
+curl -i http://localhost:3000/api/action -H 'X-Ops-Role: viewer' -d '{}'
+
+# 404 — known service without a matching incident
+curl -i http://localhost:3000/api/action \
+  -H 'Content-Type: application/json' -H 'X-Ops-Role: operator' \
+  -d '{"action":{"name":"mitigate_service","context":{"service":"checkout-service","replicas":8,"reason":"Extra capacity"}}}'
+```
+
+## Verify the build
+
+```bash
+pnpm build
+pnpm typecheck
+```
+
+## Verify the catalog
+
+Run `node apps/agent/dist/security/verify-injection.js` after building. The [verification script](apps/agent/src/security/verify-injection.ts) feeds three descriptions directly to the processor. Each must produce an error and zero A2UI messages. The catalog rejects `ScriptTag` and `RawHtml` for operators and excludes `ActionForm` for viewers. This checks catalog validation independently of a live model.
+
+<details>
+<summary>Use Gemini or Vertex AI locally</summary>
+
+Copy [.env.example](.env.example) to `.env.local` in the repository root and configure one provider. Choose a model available to your account with `GEMINI_MODEL`. Restart without `OPS_AGENT_MODE=demo`. Live calls can incur charges and produce different layouts.
+
+</details>
 
 ## Google sign-in
+
+<details>
+<summary>Optional deployment to Cloud Run · Setup, OAuth and cleanup</summary>
 
 Use a **dedicated, billing-enabled test project**. The script grants `allAuthenticatedUsers` access to the IAP resource for `web-bff`. Every admitted human user can change the mock data on the serving instance. Keep the OAuth app in Testing and add only your testers for a private rehearsal. Never connect this policy to real operations.
 
@@ -69,10 +152,8 @@ When the rehearsal ends, remove the billable resources or delete the dedicated p
 
 The BFF verifies the signed IAP assertion for `/projects/PROJECT_NUMBER/locations/REGION/services/web-bff`, rejects service account email addresses and requires same-origin JSON POST requests. Local tests don't validate cloud policies.
 
-## Verification
+</details>
 
-```bash
-pnpm build
-pnpm typecheck
-pnpm --filter @a2ui-ops/agent exec tsx src/security/verify-injection.ts
-```
+---
+
+**Next** · [Episode 4 — Recovery and testing →](https://github.com/Puppo/A2UI-in-Practice/tree/ep-4)
